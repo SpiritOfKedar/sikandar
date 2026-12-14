@@ -19,12 +19,13 @@ clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 comfy-table = "8.0.1"
-eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 egui = "0.38.0"
 egui-phosphor = "0.15.0"
 tray-icon = "0.28.0"
 global-hotkey = "0.11.0"
 windows = "0.101.0"
+raw-window-handle = "0.6.2"
 tempfile = "3.27.0"
 
 [workspace.lints.rust]

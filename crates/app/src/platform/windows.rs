@@ -1,0 +1,379 @@
+//! Win32 pieces the cross-platform crates do not cover: theme detection, DWM
+//! window styling, tray-anchored positioning, shell integration, autostart,
+//! elevation and single-instance locking.
+
+use std::ffi::c_void;
+use std::mem::size_of;
+
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HWND, POINT, RECT,
+};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ,
+};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowRect, SetForegroundWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_SHOWNORMAL,
+};
+
+use crate::theme::Rgb;
+
+const PERSONALIZE_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const RUN_VALUE: PCWSTR = w!("Sikandar");
+/// Gap between the panel and the taskbar / screen edge, in logical pixels.
+const EDGE_GAP: f32 = 12.0;
+
+/// The native handle of the panel window.
+#[derive(Debug, Clone, Copy)]
+pub struct Window(HWND);
+
+// SAFETY: an HWND is a plain identifier; every call made with it here is a
+// thread-safe Win32 call.
+unsafe impl Send for Window {}
+
+impl Window {
+    /// Extracts the HWND from an eframe creation context.
+    pub fn from_handle(handle: &impl HasWindowHandle) -> Option<Self> {
+        match handle.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(Self(HWND(h.hwnd.get() as *mut c_void))),
+            _ => None,
+        }
+    }
+
+    /// Asks DWM for Windows 11 rounded corners and a 1px border in `border`.
+    /// Returns false when DWM cannot draw the border (Windows 10), in which case
+    /// the UI draws its own.
+    pub fn apply_chrome(self, border: Rgb) -> bool {
+        let corner = DWMWCP_ROUND;
+        // SAFETY: valid HWND and a pointer to a correctly sized attribute value.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.0,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                std::ptr::from_ref(&corner).cast(),
+                size_of_u32(&corner),
+            );
+        }
+        self.set_border_color(border)
+    }
+
+    /// Updates the DWM border colour. Returns false if unsupported.
+    pub fn set_border_color(self, border: Rgb) -> bool {
+        let color =
+            COLORREF(u32::from(border.r) | u32::from(border.g) << 8 | u32::from(border.b) << 16);
+        // SAFETY: valid HWND and a pointer to a COLORREF.
+        unsafe {
+            DwmSetWindowAttribute(
+                self.0,
+                DWMWA_BORDER_COLOR,
+                std::ptr::from_ref(&color).cast(),
+                size_of_u32(&color),
+            )
+        }
+        .is_ok()
+    }
+
+    /// Moves the (hidden) panel next to the tray: above a bottom taskbar, below a
+    /// top one, beside a vertical one. `anchor` is the tray icon rectangle in
+    /// physical pixels; without one, the cursor position is used.
+    pub fn place_near_tray(self, anchor: Option<PhysicalRect>) {
+        let mut rect = RECT::default();
+        // SAFETY: valid HWND and out pointer.
+        if unsafe { GetWindowRect(self.0, &mut rect) }.is_err() {
+            return;
+        }
+        let size = (rect.right - rect.left, rect.bottom - rect.top);
+        let point = anchor.map_or_else(cursor_pos, |a| POINT {
+            x: a.x + a.width / 2,
+            y: a.y + a.height / 2,
+        });
+        // SAFETY: plain monitor queries with a valid out pointer.
+        let (monitor, work) = unsafe {
+            let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return;
+            }
+            (info.rcMonitor, info.rcWork)
+        };
+        let gap = (EDGE_GAP * self.scale()).round() as i32;
+        let (x, y) = anchor_position(monitor, work, point, size, gap);
+        // SAFETY: valid HWND; only the position changes.
+        unsafe {
+            let _ = SetWindowPos(
+                self.0,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// Brings the panel to the foreground so it receives keyboard input.
+    pub fn bring_to_front(self) {
+        // SAFETY: valid HWND.
+        unsafe {
+            let _ = SetForegroundWindow(self.0);
+        }
+    }
+
+    /// DPI scale of the monitor the window is on (1.0 = 96 DPI).
+    fn scale(self) -> f32 {
+        // SAFETY: valid HWND.
+        let monitor = unsafe { MonitorFromWindow(self.0, MONITOR_DEFAULTTONEAREST) };
+        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+        // SAFETY: valid monitor handle and out pointers.
+        let _ = unsafe {
+            windows::Win32::UI::HiDpi::GetDpiForMonitor(
+                monitor,
+                windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI,
+                &mut dpi_x,
+                &mut dpi_y,
+            )
+        };
+        dpi_x as f32 / 96.0
+    }
+}
+
+/// A rectangle in physical screen pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysicalRect {
+    /// Left edge.
+    pub x: i32,
+    /// Top edge.
+    pub y: i32,
+    /// Width.
+    pub width: i32,
+    /// Height.
+    pub height: i32,
+}
+
+/// Where the taskbar sits, inferred from the monitor and work-area rectangles.
+fn anchor_position(
+    monitor: RECT,
+    work: RECT,
+    point: POINT,
+    size: (i32, i32),
+    gap: i32,
+) -> (i32, i32) {
+    let (w, h) = size;
+    let clamp_x = |x: i32| x.clamp(work.left + gap, (work.right - w - gap).max(work.left + gap));
+    let clamp_y = |y: i32| y.clamp(work.top + gap, (work.bottom - h - gap).max(work.top + gap));
+    if work.top > monitor.top {
+        (clamp_x(point.x - w / 2), work.top + gap)
+    } else if work.left > monitor.left {
+        (work.left + gap, clamp_y(point.y - h / 2))
+    } else if work.right < monitor.right {
+        (work.right - w - gap, clamp_y(point.y - h / 2))
+    } else {
+        // Bottom taskbar, or an auto-hidden one: bottom-right above the icon.
+        (clamp_x(point.x - w / 2), work.bottom - h - gap)
+    }
+}
+
+fn cursor_pos() -> POINT {
+    let mut p = POINT::default();
+    // SAFETY: valid out pointer.
+    let _ = unsafe { GetCursorPos(&mut p) };
+    p
+}
+
+fn size_of_u32<T>(_: &T) -> u32 {
+    size_of::<T>() as u32
+}
+
+fn read_personalize_flag(value: PCWSTR) -> Option<bool> {
+    let mut data = 0u32;
+    let mut len = size_of::<u32>() as u32;
+    // SAFETY: the buffer is a u32 and `len` holds its size.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PERSONALIZE_KEY,
+            value,
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut data).cast()),
+            Some(&mut len),
+        )
+    };
+    status.is_ok().then_some(data != 0)
+}
+
+/// System DPI scale (1.0 = 96 DPI), used to size the tray glyph.
+pub fn system_scale() -> f32 {
+    // SAFETY: no preconditions.
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() };
+    dpi as f32 / 96.0
+}
+
+/// Whether apps should use the light theme (`AppsUseLightTheme`). Defaults to dark.
+pub fn apps_use_light_theme() -> bool {
+    read_personalize_flag(w!("AppsUseLightTheme")).unwrap_or(false)
+}
+
+/// Whether the taskbar uses the light theme (`SystemUsesLightTheme`). Defaults to dark.
+pub fn taskbar_uses_light_theme() -> bool {
+    read_personalize_flag(w!("SystemUsesLightTheme")).unwrap_or(false)
+}
+
+/// Opens a URL or folder with its default handler.
+pub fn shell_open(target: &str) -> bool {
+    shell_execute(w!("open"), target, None)
+}
+
+fn shell_execute(verb: PCWSTR, file: &str, params: Option<&str>) -> bool {
+    let file = HSTRING::from(file);
+    let params = params.map(HSTRING::from);
+    let params_ptr = params
+        .as_ref()
+        .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr()));
+    // SAFETY: all strings are NUL-terminated and outlive the call.
+    let result =
+        unsafe { ShellExecuteW(None, verb, &file, params_ptr, PCWSTR::null(), SW_SHOWNORMAL) };
+    // ShellExecute returns a value greater than 32 on success.
+    result.0 as usize > 32
+}
+
+/// Starts this executable again with the `runas` verb (UAC prompt). Returns
+/// false if the user declined or the launch failed.
+pub fn relaunch_as_admin() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    shell_execute(w!("runas"), &exe.to_string_lossy(), Some(SHOW_ON_START_ARG))
+}
+
+/// Command-line flag telling a fresh instance to open the panel immediately.
+pub const SHOW_ON_START_ARG: &str = "--show";
+
+/// Whether Sikandar is registered to start with Windows.
+pub fn autostart_enabled() -> bool {
+    let mut len = 0u32;
+    // SAFETY: a size query with no buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            RUN_VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut len),
+        )
+    };
+    status.is_ok()
+}
+
+/// Registers or unregisters Sikandar in the current user's `Run` key.
+pub fn set_autostart(enabled: bool) -> bool {
+    if !enabled {
+        // SAFETY: constant, NUL-terminated key and value names.
+        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE) };
+        return status.is_ok();
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let command: Vec<u16> = format!("\"{}\"", exe.display())
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `command` is a NUL-terminated UTF-16 buffer of the given byte length.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            RUN_VALUE,
+            REG_SZ.0,
+            Some(command.as_ptr().cast()),
+            (command.len() * size_of::<u16>()) as u32,
+        )
+    };
+    status.is_ok()
+}
+
+/// Held for the lifetime of the process to keep other instances out.
+pub struct InstanceLock(HANDLE);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateMutexW and is closed once.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Takes the per-user single-instance lock. `None` if another instance holds it.
+pub fn single_instance() -> Option<InstanceLock> {
+    // SAFETY: constant, NUL-terminated mutex name.
+    let handle = unsafe { CreateMutexW(None, false, w!("Local\\Sikandar.Panel")) }.ok()?;
+    // SAFETY: reads the calling thread's last-error value.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // SAFETY: the handle is valid and owned here.
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return None;
+    }
+    Some(InstanceLock(handle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MONITOR: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    const SIZE: (i32, i32) = (440, 580);
+
+    #[test]
+    fn bottom_taskbar_places_panel_above_icon_clamped_to_right_edge() {
+        let work = RECT {
+            bottom: 1032,
+            ..MONITOR
+        };
+        let (x, y) = anchor_position(MONITOR, work, POINT { x: 1880, y: 1050 }, SIZE, 12);
+        assert_eq!((x, y), (1920 - 440 - 12, 1032 - 580 - 12));
+    }
+
+    #[test]
+    fn top_taskbar_places_panel_below() {
+        let work = RECT { top: 48, ..MONITOR };
+        let (_, y) = anchor_position(MONITOR, work, POINT { x: 1000, y: 20 }, SIZE, 12);
+        assert_eq!(y, 60);
+    }
+
+    #[test]
+    fn left_taskbar_places_panel_beside() {
+        let work = RECT {
+            left: 48,
+            ..MONITOR
+        };
+        let (x, _) = anchor_position(MONITOR, work, POINT { x: 20, y: 900 }, SIZE, 12);
+        assert_eq!(x, 60);
+    }
+}

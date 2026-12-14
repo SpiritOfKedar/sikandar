@@ -1,0 +1,106 @@
+# Sikandar
+
+A Windows dev-port manager. See what is listening, which project it belongs to,
+and kill it — from a tray panel or the terminal.
+
+```
+PORT   KIND  PROJECT          PID    PROCESS    UPTIME
+3000   NEXT  notes-api        18272  node.exe   2m
+4200   NG    roomies-admin    13656  node.exe   1m
+5173   VITE  roomies-web      10872  node.exe   2m
+8080   SPR   billing-service  11288  java.exe   2m
+```
+
+## Workspace
+
+| Crate         | What                                                                   |
+| ------------- | ---------------------------------------------------------------------- |
+| `crates/core` | `sikandar-core`: scanning, process info, fingerprinting, project detection, tree kill |
+| `crates/cli`  | `sikandar` and its alias `skd`                                         |
+| `crates/app`  | `sikandar-app`: the tray panel (eframe/egui)                           |
+
+Requires Windows 10 or later and a stable Rust toolchain (MSRV 1.85).
+
+```powershell
+cargo build --release
+```
+
+## CLI
+
+```
+sikandar ls [--all] [--json] [--udp]   list listening ports (default command)
+sikandar info <port> [--json]          details and process tree
+sikandar kill <port>... [--yes] [--no-tree]
+sikandar watch [--all] [--udp]         ls, refreshed every 2s
+```
+
+`--all` includes system and service processes. Rows marked `*` belong to
+processes that only an elevated terminal can kill.
+
+Exit codes: `0` ok · `1` error · `2` nothing listening / process gone ·
+`3` access denied. Colour is used only for kind tags and errors, and is off
+when output is not a terminal or `NO_COLOR` is set.
+
+## Tray panel
+
+Run `sikandar-app`. Click the tray icon or press **Ctrl+Alt+P** to toggle the
+panel. It hides when it loses focus.
+
+| Key            | Action                                   |
+| -------------- | ---------------------------------------- |
+| type           | filter; an exact port number selects it  |
+| ↑ / ↓          | move selection                           |
+| Enter          | open `http://localhost:<port>`           |
+| Ctrl+O         | open the project folder                  |
+| Ctrl+C         | copy the URL                             |
+| Del / Ctrl+K   | kill (press twice within 3s to confirm)  |
+| Esc            | hide                                     |
+
+Rows with a shield need elevation; confirming Kill on them offers to relaunch
+Sikandar as administrator. The tray menu toggles system processes and
+starting with Windows (`HKCU\…\Run`).
+
+The panel polls every 2s while visible and every 10s while hidden, on a
+background thread. It follows the Windows app theme, re-read each time it opens.
+
+## How it works
+
+- **Sockets** — `netstat2` (IP Helper API). IPv4 and IPv6 sockets of the same
+  port and process are merged into one row.
+- **Processes** — `sysinfo`, with static details cached per
+  `(pid, start time)`. Processes in session 0 count as system.
+- **Kind** — a rule table matching executable names and command lines
+  (`crates/core/src/fingerprint.rs`); the first match wins.
+- **Project** — walks up from the working directory (or a script path in the
+  command line) to the nearest `package.json`, `pom.xml`, `build.gradle`,
+  `Cargo.toml`, `pyproject.toml` or `manage.py`.
+- **Kill** — re-checks the process start time to guard against PID reuse,
+  terminates descendants leaves-first and then the root, and re-scans until
+  the port is released. Access denied is reported separately from other
+  failures.
+
+## Assets
+
+`assets/icons` holds the tray glyph for light and dark taskbars and the
+application icon (embedded in `sikandar-app.exe`). They are rendered from the
+same code the tray uses at runtime; regenerate them with:
+
+```powershell
+cargo test -p sikandar-app -- --ignored write_icon_assets
+```
+
+UI text uses Segoe UI Variable and numbers use Cascadia Mono, both loaded from
+`C:\Windows\Fonts`. If they are missing, egui's built-in fonts are used.
+
+## Development
+
+```powershell
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Not yet
+
+macOS/Linux, Docker container names, toasts, a settings window, an installer,
+code signing and auto-update are not implemented (`TODO(v2)` in the source).
