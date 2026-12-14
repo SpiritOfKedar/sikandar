@@ -35,6 +35,8 @@ use crate::theme::Rgb;
 const PERSONALIZE_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const RUN_VALUE: PCWSTR = w!("Sikandar");
+/// Sikandar's own settings.
+const SETTINGS_KEY: PCWSTR = w!(r"Software\Sikandar");
 /// Gap between the panel and the taskbar / screen edge, in logical pixels.
 const EDGE_GAP: f32 = 12.0;
 
@@ -392,6 +394,49 @@ pub fn autostart_enabled() -> bool {
             None,
             None,
             Some(&mut len),
+        )
+    };
+    status.is_ok()
+}
+
+/// Reads a string setting from `HKCU\Software\Sikandar`.
+pub fn read_setting(name: &str) -> Option<String> {
+    let name = HSTRING::from(name);
+    let mut buffer = [0u16; 128];
+    let mut len = (buffer.len() * size_of::<u16>()) as u32;
+    // SAFETY: `buffer` is writable for `len` bytes; names are NUL-terminated.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            SETTINGS_KEY,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    let chars = (len as usize / size_of::<u16>()).min(buffer.len());
+    let text = String::from_utf16_lossy(&buffer[..chars]);
+    Some(text.trim_end_matches('\0').to_owned())
+}
+
+/// Writes a string setting to `HKCU\Software\Sikandar`, creating the key.
+pub fn write_setting(name: &str, value: &str) -> bool {
+    let name = HSTRING::from(name);
+    let data: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `data` is a NUL-terminated UTF-16 buffer of the given byte length.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            SETTINGS_KEY,
+            &name,
+            REG_SZ.0,
+            Some(data.as_ptr().cast()),
+            (data.len() * size_of::<u16>()) as u32,
         )
     };
     status.is_ok()

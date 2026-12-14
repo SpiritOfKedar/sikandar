@@ -22,7 +22,7 @@ use egui::{
 use sikandar_core::EntryKey;
 
 use crate::state::State;
-use crate::theme::{metrics, motion, Palette, Rgba};
+use crate::theme::{metrics, motion, Appearance, Palette, Rgba};
 
 /// Something the user asked for, executed by the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,8 @@ pub enum Action {
     ToggleSystem,
     /// Switch between the compact panel and full screen.
     ToggleExpanded,
+    /// Next appearance: System, Light, Dark.
+    CycleAppearance,
     /// Hide the panel.
     Hide,
 }
@@ -57,6 +59,8 @@ pub struct PanelInput<'a> {
     pub expanded: bool,
     /// Animate (false when Windows animations are off).
     pub motion: bool,
+    /// The current appearance choice.
+    pub appearance: Appearance,
     /// Give the search field keyboard focus this frame.
     pub focus_search: bool,
     /// 1.0 right after a refresh, decaying to 0.0.
@@ -71,6 +75,7 @@ pub(crate) struct View<'a> {
     pub now: Instant,
     pub expanded: bool,
     pub motion: bool,
+    pub appearance: Appearance,
     pub actions: Vec<Action>,
 }
 
@@ -131,6 +136,7 @@ pub fn show(ui: &mut Ui, input: PanelInput<'_>) -> Vec<Action> {
         draw_border,
         expanded,
         motion: animate,
+        appearance,
         focus_search,
         pulse,
         now,
@@ -140,6 +146,7 @@ pub fn show(ui: &mut Ui, input: PanelInput<'_>) -> Vec<Action> {
         now,
         expanded,
         motion: animate,
+        appearance,
         actions: Vec::new(),
     };
     let scroll_to_selection = handle_keys(ui, state, &mut view);

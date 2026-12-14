@@ -4,23 +4,26 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::platform::{self, PhysicalRect};
-use crate::theme::{self, Rgb};
+use crate::theme::{self, Appearance, Rgb};
 use crate::AppEvent;
 
 const OPEN: &str = "open";
 const SYSTEM: &str = "system";
 const AUTOSTART: &str = "autostart";
 const QUIT: &str = "quit";
+/// Prefix of the appearance items' ids; the rest is [`Appearance::key`].
+const APPEARANCE_PREFIX: &str = "appearance-";
 
 /// The tray icon and its menu.
 pub struct Tray {
     icon: TrayIcon,
     system_item: CheckMenuItem,
     autostart_item: CheckMenuItem,
+    appearance_items: Vec<(Appearance, CheckMenuItem)>,
     light_taskbar: bool,
 }
 
@@ -30,7 +33,27 @@ impl Tray {
     pub fn new(
         events: Sender<AppEvent>,
         wake: impl Fn() + Send + Sync + Clone + 'static,
+        appearance: Appearance,
     ) -> Result<Self> {
+        let appearance_items: Vec<(Appearance, CheckMenuItem)> = Appearance::ALL
+            .into_iter()
+            .map(|a| {
+                let id = format!("{APPEARANCE_PREFIX}{}", a.key());
+                (
+                    a,
+                    CheckMenuItem::with_id(id, a.label(), true, a == appearance, None),
+                )
+            })
+            .collect();
+        let appearance_menu = Submenu::with_items(
+            "Appearance",
+            true,
+            &appearance_items
+                .iter()
+                .map(|(_, item)| item as &dyn tray_icon::menu::IsMenuItem)
+                .collect::<Vec<_>>(),
+        )
+        .context("building appearance menu")?;
         let system_item =
             CheckMenuItem::with_id(SYSTEM, "Show system processes", true, false, None);
         let autostart_item = CheckMenuItem::with_id(
@@ -45,6 +68,7 @@ impl Tray {
             &MenuItem::with_id(OPEN, "Open", true, None),
             &PredefinedMenuItem::separator(),
             &system_item,
+            &appearance_menu,
             &autostart_item,
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(QUIT, "Quit", true, None),
@@ -81,12 +105,16 @@ impl Tray {
             }
         }));
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let app_event = match event.id.as_ref() {
+            let id: &str = event.id.as_ref();
+            let app_event = match id {
                 OPEN => AppEvent::Show,
                 SYSTEM => AppEvent::ToggleSystem,
                 AUTOSTART => AppEvent::ToggleAutostart,
                 QUIT => AppEvent::Quit,
-                _ => return,
+                _ => match id.strip_prefix(APPEARANCE_PREFIX) {
+                    Some(key) => AppEvent::SetAppearance(Appearance::from_key(key)),
+                    None => return,
+                },
             };
             let _ = events.send(app_event);
             wake();
@@ -96,6 +124,7 @@ impl Tray {
             icon,
             system_item,
             autostart_item,
+            appearance_items,
             light_taskbar,
         })
     }
@@ -132,6 +161,13 @@ impl Tray {
     /// Mirrors the "Show system processes" state in the menu.
     pub fn set_include_system(&self, on: bool) {
         self.system_item.set_checked(on);
+    }
+
+    /// Checks the menu item for `appearance` and unchecks the others.
+    pub fn set_appearance(&self, appearance: Appearance) {
+        for (a, item) in &self.appearance_items {
+            item.set_checked(*a == appearance);
+        }
     }
 
     /// Mirrors the autostart state in the menu.

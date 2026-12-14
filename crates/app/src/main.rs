@@ -22,7 +22,7 @@ use sikandar_core::EntryKey;
 
 use platform::{Backdrop, PhysicalRect, Window};
 use state::{KillStep, State};
-use theme::{metrics, Palette};
+use theme::{metrics, Appearance, Palette};
 use ui::Action;
 use worker::{Command, Update, Worker};
 
@@ -37,6 +37,8 @@ pub enum AppEvent {
     ToggleSystem,
     /// Menu: Start with Windows.
     ToggleAutostart,
+    /// Menu: Appearance.
+    SetAppearance(Appearance),
     /// Menu: Quit.
     Quit,
 }
@@ -69,13 +71,17 @@ struct App {
     focused: bool,
     /// Whether Windows animations are on.
     motion: bool,
+    /// Light, dark, or follow Windows.
+    appearance: Appearance,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, show_on_start: bool) -> Result<Self> {
         let ctx = cc.egui_ctx.clone();
         let window = Window::from_handle(cc);
-        let palette = look(window, false);
+        let appearance = platform::read_setting(APPEARANCE_SETTING)
+            .map_or(Appearance::System, |s| Appearance::from_key(&s));
+        let palette = look(window, false, appearance);
         theme::install_fonts(&ctx);
         theme::apply(&ctx, &palette);
         let native_border = window.is_some_and(|w| w.apply_chrome(palette.frame));
@@ -85,7 +91,7 @@ impl App {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
         };
-        let tray = tray::Tray::new(tx.clone(), wake.clone())?;
+        let tray = tray::Tray::new(tx.clone(), wake.clone(), appearance)?;
         // A taken hotkey is not fatal: the tray still works.
         let hotkey = hotkey::Hotkey::register(tx.clone(), wake.clone()).ok();
         let worker = Worker::spawn(wake).map_err(|e| anyhow!("starting scanner thread: {e}"))?;
@@ -112,6 +118,7 @@ impl App {
             compact_rect: None,
             focused: false,
             motion: platform::animations_enabled(),
+            appearance,
         })
     }
 
@@ -134,7 +141,7 @@ impl App {
     /// Re-reads the system theme and re-applies the material for the current
     /// mode, updating the palette when either changed.
     fn refresh_look(&mut self, ctx: &egui::Context) {
-        let palette = look(self.window, self.expanded);
+        let palette = look(self.window, self.expanded, self.appearance);
         if palette != self.palette {
             self.palette = palette;
             theme::apply(ctx, &palette);
@@ -174,6 +181,7 @@ impl App {
             }
             AppEvent::Show => self.show(ctx, None),
             AppEvent::ToggleSystem => self.toggle_system(),
+            AppEvent::SetAppearance(appearance) => self.set_appearance(ctx, appearance),
             AppEvent::ToggleAutostart => {
                 let enable = !platform::autostart_enabled();
                 platform::set_autostart(enable);
@@ -184,6 +192,14 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+    }
+
+    /// Switches light/dark mode, remembers the choice and re-applies the look.
+    fn set_appearance(&mut self, ctx: &egui::Context, appearance: Appearance) {
+        self.appearance = appearance;
+        platform::write_setting(APPEARANCE_SETTING, appearance.key());
+        self.tray.set_appearance(appearance);
+        self.refresh_look(ctx);
     }
 
     fn toggle_system(&mut self) {
@@ -277,6 +293,7 @@ impl App {
             Action::ToggleSystem => self.toggle_system(),
             Action::Hide => self.hide(ctx),
             Action::ToggleExpanded => self.set_expanded(ctx, !self.expanded),
+            Action::CycleAppearance => self.set_appearance(ctx, self.appearance.next()),
         }
     }
 
@@ -370,6 +387,7 @@ impl eframe::App for App {
                 draw_border: !self.native_border && !self.expanded,
                 expanded: self.expanded,
                 motion: self.motion,
+                appearance: self.appearance,
                 focus_search: std::mem::take(&mut self.focus_search),
                 pulse,
                 now: Instant::now(),
@@ -390,10 +408,13 @@ impl eframe::App for App {
     }
 }
 
-/// The palette for the system theme, putting the matching material behind
+/// Registry value holding the [`Appearance`] choice.
+const APPEARANCE_SETTING: &str = "Appearance";
+
+/// The palette for `appearance`, putting the matching material behind
 /// `window`: Acrylic for the panel, Mica in full screen.
-fn look(window: Option<Window>, expanded: bool) -> Palette {
-    let light = platform::apps_use_light_theme();
+fn look(window: Option<Window>, expanded: bool, appearance: Appearance) -> Palette {
+    let light = appearance.is_light(platform::apps_use_light_theme());
     let backdrop = if expanded {
         Backdrop::Mica
     } else {

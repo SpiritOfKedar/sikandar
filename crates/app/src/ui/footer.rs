@@ -1,12 +1,12 @@
 //! Footer: a status line (count, or the confirmation of the last action), the
-//! system-processes switch and the refresh indicator.
+//! appearance button, the system-processes switch and the refresh indicator.
 
 use egui::{pos2, vec2, Align2, Id, Rect, Sense, Ui};
 use egui_phosphor::regular as icon;
 
 use super::{widgets, Action, View};
 use crate::state::State;
-use crate::theme::{metrics, type_size, Face};
+use crate::theme::{metrics, type_size, Appearance, Face};
 
 /// Draws the footer.
 pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>, pulse: f32) {
@@ -90,5 +90,32 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>, pulse: f32) 
     );
     if response.clicked() {
         view.actions.push(Action::ToggleSystem);
+    }
+
+    // Appearance: one button that cycles System, Light, Dark.
+    let glyph = match view.appearance {
+        Appearance::System => icon::CIRCLE_HALF,
+        Appearance::Light => icon::SUN,
+        Appearance::Dark => icon::MOON,
+    };
+    let tip = format!(
+        "Appearance: {}   (click for {})",
+        view.appearance.label(),
+        view.appearance.next().label()
+    );
+    let center = pos2(hit.left() - 14.0 - metrics::ICON_BUTTON / 2.0, y);
+    if widgets::icon_button(
+        ui,
+        &painter,
+        center,
+        glyph,
+        &tip,
+        Id::NULL.with("appearance"),
+        1.0,
+        view,
+    )
+    .clicked()
+    {
+        view.actions.push(Action::CycleAppearance);
     }
 }

@@ -81,7 +81,12 @@ Sikandar as administrator. The tray menu toggles system processes and
 starting with Windows (`HKCU\…\Run`).
 
 The panel polls every 2s while visible and every 10s while hidden, on a
-background thread. It follows the Windows app theme, re-read each time it opens.
+background thread.
+
+**Appearance** — System (follow the Windows app theme), Light or Dark. Switch
+it with the sun/moon button in the footer (it cycles through the three) or from
+the tray menu's *Appearance* submenu. The choice is saved in
+`HKCU\Software\Sikandar` (`Appearance`) and applies right away.
 
 On Windows 11 the panel sits on the system Acrylic material (Mica in full
 screen) and falls back to an opaque background elsewhere. Selection, hover,

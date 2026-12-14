@@ -160,6 +160,67 @@ const LIGHT: Palette = Palette {
     on_danger: solid(0xFFFFFF),
 };
 
+/// Light or dark: follow Windows, or a fixed choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    /// Follow the Windows app theme.
+    #[default]
+    System,
+    /// Always light.
+    Light,
+    /// Always dark.
+    Dark,
+}
+
+impl Appearance {
+    /// Every choice, in menu order.
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// The choice after this one, for a button that cycles through them.
+    pub fn next(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::System,
+        }
+    }
+
+    /// Name shown in menus and tooltips.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+
+    /// Stored form.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// Parses the stored form; anything else means `System`.
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|a| a.key() == key)
+            .unwrap_or_default()
+    }
+
+    /// Whether to draw light, given the system setting.
+    pub fn is_light(self, system_light: bool) -> bool {
+        match self {
+            Self::System => system_light,
+            Self::Light => true,
+            Self::Dark => false,
+        }
+    }
+}
+
 impl Palette {
     /// The palette for the system theme. Without a material behind the window
     /// the tint becomes opaque.
@@ -480,6 +541,20 @@ mod tests {
         assert!(tracking(17.0) < 0.0);
         assert_eq!(tracking(14.0), 0.0);
         assert!(tracking(11.0) > 0.0);
+    }
+
+    #[test]
+    fn appearance_cycles_and_round_trips() {
+        let mut a = Appearance::System;
+        for _ in 0..3 {
+            assert_eq!(Appearance::from_key(a.key()), a);
+            a = a.next();
+        }
+        assert_eq!(a, Appearance::System);
+        assert_eq!(Appearance::from_key("bogus"), Appearance::System);
+        assert!(Appearance::System.is_light(true));
+        assert!(!Appearance::Dark.is_light(true));
+        assert!(Appearance::Light.is_light(false));
     }
 
     #[test]
