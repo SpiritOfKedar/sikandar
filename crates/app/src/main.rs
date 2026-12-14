@@ -31,8 +31,10 @@ use worker::{Command, Update, Worker};
 pub enum AppEvent {
     /// Tray left-click (with the icon rectangle) or hotkey (without).
     Toggle(Option<PhysicalRect>),
-    /// Menu: Open, or Sikandar was launched again.
+    /// Menu: Open.
     Show,
+    /// Sikandar was launched, or launched again, such as from a shortcut.
+    Launch,
     /// Menu: Show system processes.
     ToggleSystem,
     /// Menu: Start with Windows.
@@ -49,8 +51,17 @@ const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// Focus lost this soon after the panel showed was taken by another window
 /// settling (such as Explorer after a double-click), not by the user leaving:
-/// the panel takes it back instead of hiding.
+/// the panel takes it back.
 const FOCUS_GRACE: Duration = Duration::from_millis(500);
+
+/// Where the compact panel opens.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    /// Next to the tray icon, whose rectangle may be known, as a popup.
+    Tray(Option<PhysicalRect>),
+    /// In the middle of the screen, as an ordinary window.
+    Center,
+}
 
 struct App {
     state: State,
@@ -71,8 +82,8 @@ struct App {
     quitting: bool,
     /// Full-screen mode: the panel fills the work area and stays open.
     expanded: bool,
-    /// The compact panel was dragged away from the tray: it stays where it was
-    /// put, and open, until closed.
+    /// The compact panel was launched from outside the tray or dragged away from
+    /// it: it stays where it is, and open, until closed.
     floating: bool,
     /// Where the compact panel was before going full screen.
     compact_rect: Option<PhysicalRect>,
@@ -116,7 +127,7 @@ impl App {
         }
         let worker = Worker::spawn(wake).map_err(|e| anyhow!("starting scanner thread: {e}"))?;
         if show_on_start {
-            let _ = tx.send(AppEvent::Show);
+            let _ = tx.send(AppEvent::Launch);
         }
         Ok(Self {
             state: State::default(),
@@ -145,7 +156,7 @@ impl App {
         })
     }
 
-    fn show(&mut self, ctx: &egui::Context, anchor: Option<PhysicalRect>) {
+    fn show(&mut self, ctx: &egui::Context, place: Place) {
         self.refresh_look(ctx);
         self.motion = platform::animations_enabled();
         ui::begin_appear(ctx);
@@ -154,7 +165,15 @@ impl App {
             if let Some(rect) = self.last_compact {
                 w.set_rect(rect);
             }
-            w.place_near_tray(anchor.or_else(|| self.tray.anchor()));
+            match place {
+                Place::Tray(anchor) => w.place_near_tray(anchor.or_else(|| self.tray.anchor())),
+                Place::Center => {
+                    w.place_center();
+                    w.raise();
+                    self.floating = true;
+                }
+            }
+            self.apply_level(ctx);
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -254,10 +273,11 @@ impl App {
                 } else if self.visible {
                     self.hide(ctx);
                 } else if !just_hidden {
-                    self.show(ctx, anchor);
+                    self.show(ctx, Place::Tray(anchor));
                 }
             }
-            AppEvent::Show => self.show(ctx, None),
+            AppEvent::Show => self.show(ctx, Place::Tray(None)),
+            AppEvent::Launch => self.show(ctx, Place::Center),
             AppEvent::ToggleSystem => self.toggle_system(),
             AppEvent::SetAppearance(appearance) => self.set_appearance(ctx, appearance),
             AppEvent::ToggleAutostart => {
@@ -451,15 +471,13 @@ impl eframe::App for App {
             self.focused = focused == Some(true);
             match focused {
                 Some(true) => self.focused_since_show = true,
-                Some(false)
-                    if self.focused_since_show && !self.stays_open() && !self.is_minimized() =>
-                {
+                Some(false) if self.focused_since_show && !self.is_minimized() => {
                     let just_shown = self.shown_at.is_some_and(|t| t.elapsed() < FOCUS_GRACE);
                     if just_shown {
                         self.focused_since_show = false;
                         self.bring_to_front = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    } else {
+                    } else if !self.stays_open() {
                         self.hide(ctx);
                     }
                 }
@@ -578,7 +596,7 @@ fn listen_for_launches(
     std::thread::Builder::new()
         .name("sikandar-launches".into())
         .spawn(move || {
-            while signal.wait() && events.send(AppEvent::Show).is_ok() {
+            while signal.wait() && events.send(AppEvent::Launch).is_ok() {
                 wake();
             }
         })?;

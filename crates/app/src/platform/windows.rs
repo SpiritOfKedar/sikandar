@@ -150,17 +150,8 @@ impl Window {
             x: a.x + a.width / 2,
             y: a.y + a.height / 2,
         });
-        // SAFETY: plain monitor queries with a valid out pointer.
-        let (monitor, work) = unsafe {
-            let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-                return;
-            }
-            (info.rcMonitor, info.rcWork)
+        let Some((monitor, work)) = monitor_at(point) else {
+            return;
         };
         let gap = (EDGE_GAP * self.scale()).round() as i32;
         let (x, y) = anchor_position(monitor, work, point, size, gap);
@@ -176,6 +167,16 @@ impl Window {
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
+    }
+
+    /// Moves the window to the middle of the work area of the monitor the
+    /// pointer is on.
+    pub fn place_center(self) {
+        let (Some(rect), Some((_, work))) = (self.rect(), monitor_at(cursor_pos())) else {
+            return;
+        };
+        let (x, y) = center_position(work, (rect.width, rect.height));
+        self.set_rect(PhysicalRect { x, y, ..rect });
     }
 
     /// Moves the window so the pointer holds it in the middle, `grip_y` logical
@@ -361,6 +362,28 @@ fn anchor_position(
         // Bottom taskbar, or an auto-hidden one: bottom-right above the icon.
         (clamp_x(point.x - w / 2), work.bottom - h - gap)
     }
+}
+
+/// Where a window of `size` is centred in `work`. One that does not fit keeps
+/// its top left corner, and so its search bar, on screen.
+fn center_position(work: RECT, (w, h): (i32, i32)) -> (i32, i32) {
+    let x = work.left + (work.right - work.left - w) / 2;
+    let y = work.top + (work.bottom - work.top - h) / 2;
+    (x.max(work.left), y.max(work.top))
+}
+
+/// The monitor and work-area rectangles of the monitor nearest to `point`.
+fn monitor_at(point: POINT) -> Option<(RECT, RECT)> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain monitor queries with a valid out pointer.
+    let ok = unsafe {
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).as_bool()
+    };
+    ok.then_some((info.rcMonitor, info.rcWork))
 }
 
 fn cursor_pos() -> POINT {
@@ -667,6 +690,16 @@ mod tests {
         };
         let (x, y) = anchor_position(MONITOR, work, POINT { x: 1880, y: 1050 }, SIZE, 12);
         assert_eq!((x, y), (1920 - 440 - 12, 1032 - 580 - 12));
+    }
+
+    #[test]
+    fn launched_window_is_centred_and_keeps_its_top_left_on_screen() {
+        let work = RECT {
+            bottom: 1032,
+            ..MONITOR
+        };
+        assert_eq!(center_position(work, (440, 580)), (740, 226));
+        assert_eq!(center_position(work, (2000, 1200)), (0, 0));
     }
 
     #[test]

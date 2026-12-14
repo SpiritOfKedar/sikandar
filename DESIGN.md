@@ -248,8 +248,9 @@ always keeps at least 200 px.
   tooltip says so. The bar's empty space is the title bar: drag to move,
   double-click for full screen.
 - **Tray popup or window:** next to the tray the panel is a popup, above other
-  windows and gone when it loses focus. Dragged away, it becomes an ordinary
-  window until it is closed.
+  windows and gone when it loses focus. Launched from outside the tray, such as
+  from a shortcut, it opens centred as an ordinary window; dragged away from the
+  tray, it becomes one. Either lasts until it is closed.
 - **Empty states:** a 40 px glyph, a title, one line of body text, and one way
   forward (try again, key caps, or syntax chips).
 - **Cards (detail pane):** an uppercase `SMALL` section title, then label and

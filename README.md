@@ -47,12 +47,12 @@ The programs are written to `target\release`:
 ## Desktop app
 
 Run `sikandar-app`. Click the tray icon or press **Ctrl+Alt+P** to show or hide
-the panel. Starting the app again also opens it, and `sikandar-app --show` opens
-it on the first start.
+the panel next to the tray. Starting the app again opens it as a window in the
+middle of the screen, and `sikandar-app --show` does so on the first start.
 
-**Compact panel.** Opens above the tray and hides when it loses focus. Drag the
-empty part of the search bar to move it; it then stays open until you close it.
-Resize it from its top and left edges.
+**Compact panel.** Opened from the tray, it hides when it loses focus. Opened as
+a window, or moved by dragging the empty part of the search bar, it stays open
+until you close it. Resize it from its top and left edges.
 
 **Full screen.** Press F11, double-click the search bar or use the middle window
 button. It shows a table of every port with its process, address, memory, CPU
