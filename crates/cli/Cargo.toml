@@ -1,0 +1,29 @@
+[package]
+name = "sikandar"
+description = "List and kill dev servers by port."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "sikandar_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sikandar"
+path = "src/main.rs"
+
+[[bin]]
+name = "skd"
+path = "src/bin/skd.rs"
+
+[dependencies]
+sikandar-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+comfy-table.workspace = true
+
+[lints]
+workspace = true

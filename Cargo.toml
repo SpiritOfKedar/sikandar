@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+sikandar-core = { path = "crates/core" }
+netstat2 = "0.11.2"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+regex = "1.13.2"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+comfy-table = "8.0.1"
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+egui = "0.38.0"
+egui-phosphor = "0.15.0"
+tray-icon = "0.28.0"
+global-hotkey = "0.11.0"
+windows = "0.101.0"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
