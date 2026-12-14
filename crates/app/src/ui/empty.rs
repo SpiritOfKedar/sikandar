@@ -6,7 +6,7 @@ use egui_phosphor::regular as icon;
 
 use super::{widgets, Action, View};
 use crate::state::State;
-use crate::theme::{type_size, Face};
+use crate::theme::{metrics, type_size, Face};
 
 /// Keyboard shortcuts, taught where the list is empty.
 const KEYS: [(&str, &str); 4] = [
@@ -67,30 +67,12 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
         view,
     );
     let painter = ui.painter();
-    let jobs: Vec<_> = SYNTAX
-        .iter()
-        .map(|s| {
-            painter.layout_job(widgets::job(
-                *s,
-                Face::Mono,
-                type_size::SMALL,
-                view.c(|p| p.secondary),
-            ))
-        })
-        .collect();
-    let gap = 6.0;
-    let total: f32 = jobs.iter().map(|g| g.size().x + 16.0 + gap).sum::<f32>() - gap;
+    let chips = SYNTAX.map(|s| widgets::chip_label(painter, s, view));
+    let total = chips.iter().map(|c| widgets::chip_width(c)).sum::<f32>()
+        + metrics::CHIP_GAP * (chips.len() - 1) as f32;
     let mut x = center.x - total / 2.0;
-    let y = bottom + 26.0;
-    for galley in jobs {
-        let chip = Rect::from_min_size(pos2(x, y - 12.0), vec2(galley.size().x + 16.0, 24.0));
-        painter.rect_filled(chip, 12, view.c(|p| p.fill));
-        painter.galley(
-            chip.center() - galley.size() / 2.0,
-            galley,
-            egui::Color32::PLACEHOLDER,
-        );
-        x = chip.right() + gap;
+    for label in chips {
+        x = widgets::chip(painter, pos2(x, bottom + 26.0), label, view).right() + metrics::CHIP_GAP;
     }
 }
 

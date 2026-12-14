@@ -1,7 +1,7 @@
 //! The search bar: a large field in the manner of Spotlight, a clear button
 //! inside it, and the full-screen toggle.
 
-use egui::{pos2, vec2, Align2, Frame, Id, Margin, Rect, Sense, TextEdit, Ui};
+use egui::{pos2, vec2, Align2, Frame, Id, Margin, Rect, RichText, Sense, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 
 use super::{widgets, Action, View};
@@ -9,8 +9,8 @@ use crate::state::State;
 use crate::theme::{font, metrics, motion, type_size, Face};
 
 const PLACEHOLDER: &str = "Search ports and projects";
-const PLACEHOLDER_EXPANDED: &str =
-    "Search ports and projects     kind:vite   p:web   3000-3999   -java   is:admin";
+/// Example filters shown as chips beside the placeholder in full screen.
+const EXAMPLES: [&str; 5] = ["kind:vite", "p:web", "3000-3999", "-java", "is:admin"];
 
 /// Draws the search bar and pushes edits into `state`.
 pub(super) fn show(ui: &mut Ui, state: &mut State, view: &mut View<'_>, focus: bool) {
@@ -84,15 +84,16 @@ pub(super) fn show(ui: &mut Ui, state: &mut State, view: &mut View<'_>, focus: b
         }
     }
 
-    let placeholder = if view.expanded {
-        PLACEHOLDER_EXPANDED
-    } else {
-        PLACEHOLDER
-    };
     let mut text = state.filter().to_owned();
+    let search_font = font(Face::Ui, type_size::SEARCH);
+    // The hint takes the font of the typed text, so nothing shifts on typing.
+    let hint = RichText::new(PLACEHOLDER)
+        .font(search_font.clone())
+        .color(view.c(|p| p.tertiary));
     let edit = TextEdit::singleline(&mut text)
-        .hint_text(egui::RichText::new(placeholder).color(view.c(|p| p.tertiary)))
-        .font(font(Face::Ui, type_size::SEARCH))
+        .hint_text(hint)
+        .font(search_font.clone())
+        .align(Align2::LEFT_CENTER)
         .text_color(view.c(|p| p.text))
         .frame(Frame::NONE)
         .margin(Margin::ZERO)
@@ -107,5 +108,19 @@ pub(super) fn show(ui: &mut Ui, state: &mut State, view: &mut View<'_>, focus: b
     }
     if response.changed() {
         state.set_filter(text);
+    }
+
+    if view.expanded && state.filter().is_empty() {
+        let hint =
+            painter.layout_no_wrap(PLACEHOLDER.to_owned(), search_font, view.c(|p| p.tertiary));
+        let mut x = field.left() + hint.size().x + metrics::PAD_X;
+        for example in EXAMPLES {
+            let galley = widgets::chip_label(&painter, example, view);
+            // Show only the chips that fit whole.
+            if x + widgets::chip_width(&galley) > field.right() {
+                break;
+            }
+            x = widgets::chip(&painter, pos2(x, y), galley, view).right() + metrics::CHIP_GAP;
+        }
     }
 }

@@ -3,10 +3,12 @@
 //! tiles, key caps and the switch.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Response, Sense, Shadow, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Response, Sense,
+    Shadow, Ui,
 };
 use egui_phosphor::regular as icon;
 use sikandar_core::{Kind, PortEntry};
@@ -87,6 +89,40 @@ pub(super) fn glyph(painter: &Painter, center: Pos2, glyph: &str, size: f32, col
         font(Face::Icon, size),
         color,
     );
+}
+
+/// Lays out the label of a [`chip`].
+pub(super) fn chip_label(painter: &Painter, text: &str, view: &View<'_>) -> Arc<Galley> {
+    painter.layout_job(job(
+        text,
+        Face::Mono,
+        type_size::SMALL,
+        view.c(|p| p.secondary),
+    ))
+}
+
+/// Width of the [`chip`] holding `label`.
+pub(super) fn chip_width(label: &Galley) -> f32 {
+    label.size().x + 2.0 * metrics::CHIP_PAD
+}
+
+/// A capsule holding an example of search syntax, its left edge centred on
+/// `left_center`. Returns its rectangle.
+pub(super) fn chip(
+    painter: &Painter,
+    left_center: Pos2,
+    label: Arc<Galley>,
+    view: &View<'_>,
+) -> Rect {
+    let size = vec2(chip_width(&label), metrics::CHIP);
+    let rect = Align2::LEFT_CENTER.anchor_size(left_center, size);
+    painter.rect_filled(rect, metrics::CHIP / 2.0, view.c(|p| p.fill));
+    painter.galley(
+        rect.center() - label.size() / 2.0,
+        label,
+        Color32::PLACEHOLDER,
+    );
+    rect
 }
 
 /// The glyph that stands for a kind of server.

@@ -263,6 +263,12 @@ pub mod metrics {
     pub const TILE_SMALL: f32 = 28.0;
     /// Diameter of a circular icon button.
     pub const ICON_BUTTON: f32 = 30.0;
+    /// Height of a search syntax chip.
+    pub const CHIP: f32 = 24.0;
+    /// Padding on each side of a chip's label.
+    pub const CHIP_PAD: f32 = 8.0;
+    /// Gap between chips.
+    pub const CHIP_GAP: f32 = 6.0;
     /// Width of the detail pane (full screen).
     pub const DETAIL_WIDTH: f32 = 380.0;
     /// Initial size of the compact panel.

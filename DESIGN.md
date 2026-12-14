@@ -39,8 +39,8 @@ These are the names we reason with when reviewing a change.
    full screen for deep work. Light, dark and system appearance. Keyboard
    first, with precise pointer support.
 6. **Simplicity, not minimalism.** Show the common path first and put advanced
-   things one level deeper (query syntax lives in the placeholder and the
-   empty state, not in a toolbar). Every element earns its place. Sometimes
+   things one level deeper (query syntax lives in chips beside the full-screen
+   placeholder and in the empty state, not in a toolbar). Every element earns its place. Sometimes
    adding context simplifies, such as "2 of 10 shown".
 7. **Craft.** Nothing is random. Every spacing, timing, colour and alignment is
    a token you can defend. Jitter, misalignment or a layout that breaks when
@@ -219,6 +219,7 @@ Phosphor Regular.
 | `RADIUS` | 10 | Corner radius of rows, cards and buttons |
 | `TILE` / `TILE_SMALL` | 36 / 28 | Kind icon tiles |
 | `ICON_BUTTON` | 30 | Circular icon buttons |
+| `CHIP` / `CHIP_PAD` / `CHIP_GAP` | 24 / 8 / 6 | Search syntax chips: height, label padding, gap |
 | `DETAIL_WIDTH` | 380 | Full-screen detail pane |
 | `WINDOW_SIZE` / `MIN_SIZE` | 600×720 / 460×360 | Compact panel |
 
@@ -238,6 +239,9 @@ always keeps at least 200 px.
   rest, danger only for an armed destructive action, and disabled while work
   is pending.
 - **Switch:** an accent track and a white knob with a soft shadow, sprung.
+- **Search field:** the placeholder uses the same font, size and line as typed
+  text. Syntax examples are chips after it, never part of the placeholder;
+  only the ones that fit are shown, and they go away on the first character.
 - **Empty states:** a 40 px glyph, a title, one line of body text, and one way
   forward (try again, key caps, or syntax chips).
 - **Cards (detail pane):** an uppercase `SMALL` section title, then label and
