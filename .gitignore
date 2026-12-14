@@ -1,3 +1,20 @@
+# Rust build output
 /target
 **/*.rs.bk
 *.pdb
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Editor settings
+.vscode/
+.idea/
+*.swp
+
+# Logs and OS files
+*.log
+Thumbs.db
+Desktop.ini
+.DS_Store
