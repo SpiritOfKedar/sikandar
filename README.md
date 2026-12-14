@@ -90,7 +90,11 @@ cargo test -p sikandar-app -- --ignored write_icon_assets
 ```
 
 UI text uses Segoe UI Variable and numbers use Cascadia Mono, both loaded from
-`C:\Windows\Fonts`. If they are missing, egui's built-in fonts are used.
+`C:\Windows\Fonts`. When they are missing, the bundled
+[Inter](https://github.com/rsms/inter) 4.1 and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 2.304 variable
+fonts in `assets/fonts` are used instead. Both are under the SIL Open Font
+License 1.1 (`assets/fonts/*-OFL.txt`).
 
 ## Development
 

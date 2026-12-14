@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use egui::epaint::text::VariationCoords;
+use egui::epaint::text::{Blob, VariationCoords};
 use egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak,
     Shadow, Stroke, Visuals,
@@ -192,42 +192,47 @@ pub fn font(face: Face, size: f32) -> FontId {
     FontId::new(size, family)
 }
 
-fn weighted(bytes: Arc<Vec<u8>>, weight: f32) -> FontData {
+/// Inter (SIL OFL 1.1), bundled as the UI text fallback.
+static INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
+/// JetBrains Mono (SIL OFL 1.1), bundled as the numbers fallback.
+static JETBRAINS_MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Variable.ttf");
+
+fn weighted(bytes: Blob, weight: f32) -> FontData {
     FontData::from_blob(bytes, 0).tweak(FontTweak {
         coords: VariationCoords::new([(*b"wght", weight)]),
         ..Default::default()
     })
 }
 
-fn system_font(file: &str) -> Option<Arc<Vec<u8>>> {
+fn system_font(file: &str) -> Option<Blob> {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    std::fs::read(std::path::Path::new(&root).join("Fonts").join(file))
-        .ok()
-        .map(Arc::new)
+    let bytes = std::fs::read(std::path::Path::new(&root).join("Fonts").join(file)).ok()?;
+    Some(Arc::new(bytes))
 }
 
-/// A regular and a semibold face, from one variable font or two static ones.
+/// A regular and a semibold face: from a system variable font, else its two
+/// static files (when given), else the bundled variable font.
 fn font_pair(
     variable: &str,
-    regular: &str,
-    semibold: &str,
-) -> (Option<FontData>, Option<FontData>) {
-    match system_font(variable) {
-        Some(var) => (
-            Some(weighted(var.clone(), 400.0)),
-            Some(weighted(var, 600.0)),
-        ),
-        None => (
-            system_font(regular).map(|b| FontData::from_blob(b, 0)),
-            system_font(semibold).map(|b| FontData::from_blob(b, 0)),
-        ),
+    statics: Option<[&str; 2]>,
+    bundled: &'static [u8],
+) -> (FontData, FontData) {
+    if let Some(var) = system_font(variable) {
+        return (weighted(var.clone(), 400.0), weighted(var, 600.0));
     }
+    if let Some([Some(regular), Some(semibold)]) = statics.map(|files| files.map(system_font)) {
+        return (
+            FontData::from_blob(regular, 0),
+            FontData::from_blob(semibold, 0),
+        );
+    }
+    let bundled: Blob = Arc::new(bundled);
+    (weighted(bundled.clone(), 400.0), weighted(bundled, 600.0))
 }
 
-/// Installs the UI fonts: Segoe UI Variable (or static Segoe UI) for text,
-/// Cascadia Mono for numbers, Phosphor for icons. Each falls back to egui's
-/// built-in fonts when the system font is missing.
-// TODO(v2): bundle OFL Inter and JetBrains Mono under assets/fonts as the fallback.
+/// Installs the UI fonts: Segoe UI Variable for text and Cascadia Mono for
+/// numbers, falling back to the bundled Inter and JetBrains Mono; Phosphor for
+/// icons. egui's built-in fonts stay last in each chain for missing glyphs.
 pub fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
@@ -237,9 +242,9 @@ pub fn install_fonts(ctx: &Context) {
     let text_fallbacks = builtin(&fonts, FontFamily::Proportional);
     let mono_fallbacks = builtin(&fonts, FontFamily::Monospace);
 
-    let (ui_regular, ui_semibold) = font_pair("SegUIVar.ttf", "segoeui.ttf", "seguisb.ttf");
-    let (mono_regular, mono_semibold) =
-        font_pair("CascadiaMono.ttf", "CascadiaMono.ttf", "CascadiaMono.ttf");
+    let (ui_regular, ui_semibold) =
+        font_pair("SegUIVar.ttf", Some(["segoeui.ttf", "seguisb.ttf"]), INTER);
+    let (mono_regular, mono_semibold) = font_pair("CascadiaMono.ttf", None, JETBRAINS_MONO);
 
     let faces = [
         (
@@ -269,10 +274,8 @@ pub fn install_fonts(ctx: &Context) {
     ];
     for (family, name, data, fallbacks) in faces {
         let mut chain = fallbacks.clone();
-        if let Some(data) = data {
-            fonts.font_data.insert(name.to_owned(), Arc::new(data));
-            chain.insert(0, name.to_owned());
-        }
+        fonts.font_data.insert(name.to_owned(), Arc::new(data));
+        chain.insert(0, name.to_owned());
         fonts.families.insert(family, chain);
     }
     ctx.set_fonts(fonts);
@@ -339,4 +342,21 @@ pub fn apply(ctx: &Context, palette: &Palette) {
             .text_styles
             .insert(egui::TextStyle::Button, font(Face::Ui, type_size::PRIMARY));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_fonts_are_variable_with_both_weights() {
+        for bytes in [INTER, JETBRAINS_MONO] {
+            let axes = FontData::from_static(bytes).variation_axes();
+            let wght = axes.iter().find(|a| a.tag == "wght");
+            assert!(
+                wght.is_some_and(|a| a.range.contains(400.0) && a.range.contains(600.0)),
+                "missing wght 400..600: {axes:?}"
+            );
+        }
+    }
 }
