@@ -31,7 +31,6 @@ pub enum Kind {
     MySql,
     Redis,
     Mongo,
-    // TODO(v2): resolve Docker container names for ports published by the Docker backend.
     Docker,
     Wsl,
     System,

@@ -57,9 +57,20 @@ fn write_entry(out: &mut impl Write, e: &PortEntry, tree: &[TreeNode], style: St
     )?;
 
     let field = |out: &mut dyn Write, name: &str, value: &str| -> std::io::Result<()> {
-        writeln!(out, "  {}  {value}", style.dim(&format!("{name:<8}")))
+        writeln!(out, "  {}  {value}", style.dim(&format!("{name:<9}")))
     };
     let now = format::unix_now();
+    if let Some(c) = &e.container {
+        field(
+            out,
+            "Container",
+            &format!(
+                "{}  {}",
+                c.name,
+                style.dim(&format!("{} · {}", c.image, c.short_id()))
+            ),
+        )?;
+    }
     if let Some(p) = &e.project {
         field(
             out,

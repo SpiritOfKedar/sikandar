@@ -4,8 +4,10 @@ use std::collections::HashSet;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::docker::{self, Container};
 use crate::error::{Error, Result};
-use crate::model::{FailedKill, KillReport, KilledProcess};
+use crate::fingerprint::{self, Kind, ProcessFacts};
+use crate::model::{FailedKill, KillReport, KilledProcess, PortEntry};
 use crate::platform::{self, TerminateError};
 use crate::process::ProcessTable;
 use crate::scanner;
@@ -47,6 +49,18 @@ pub(crate) fn kill_tree(
         Some(_) => {}
     }
     let root_name = table.name(pid);
+    // Killing Docker's engine would take every container down with it.
+    let facts = ProcessFacts {
+        pid,
+        name: &root_name,
+        cmdline: "",
+    };
+    if fingerprint::classify(&facts) == Kind::Docker {
+        return Err(Error::DockerEngine {
+            pid,
+            name: root_name,
+        });
+    }
     if !platform::can_terminate(pid) {
         return Err(Error::AccessDenied {
             pid,
@@ -65,6 +79,7 @@ pub(crate) fn kill_tree(
     let mut report = KillReport {
         root_pid: pid,
         killed: Vec::new(),
+        container: None,
         failed: Vec::new(),
         ports_released: Vec::new(),
         ports_still_open: Vec::new(),
@@ -109,6 +124,28 @@ pub(crate) fn kill_tree(
     report.ports_still_open = still_open.into_iter().collect();
     report.ports_still_open.sort_unstable();
     Ok(report)
+}
+
+/// Stops the container behind `entry` with `docker stop` and waits for Docker
+/// to release the published port. Docker's own processes keep running.
+pub(crate) fn stop_container(entry: &PortEntry, container: &Container) -> Result<KillReport> {
+    docker::stop(container)?;
+    let holder: HashSet<u32> = [entry.pid].into();
+    let port: HashSet<u16> = [entry.port].into();
+    let still_open = wait_for_release(&holder, &port);
+    let (ports_released, ports_still_open) = if still_open.is_empty() {
+        (vec![entry.port], Vec::new())
+    } else {
+        (Vec::new(), vec![entry.port])
+    };
+    Ok(KillReport {
+        root_pid: entry.pid,
+        killed: Vec::new(),
+        failed: Vec::new(),
+        container: Some(container.clone()),
+        ports_released,
+        ports_still_open,
+    })
 }
 
 fn describe(err: &TerminateError) -> String {

@@ -34,6 +34,27 @@ pub enum Error {
         name: String,
     },
 
+    /// The process is Docker's engine, which serves every container.
+    #[error(
+        "process {pid} ({name}) is Docker's engine; stopping it would stop every container. \
+         Stop the container, or quit Docker Desktop"
+    )]
+    DockerEngine {
+        /// Process id.
+        pid: u32,
+        /// Executable name.
+        name: String,
+    },
+
+    /// `docker stop` failed.
+    #[error("could not stop container {container}: {reason}")]
+    Docker {
+        /// Container name.
+        container: String,
+        /// What Docker reported.
+        reason: String,
+    },
+
     /// Terminating the process failed for another reason.
     #[error("failed to terminate process {pid} ({name}): {reason}")]
     Kill {

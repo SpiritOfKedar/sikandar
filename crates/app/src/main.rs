@@ -279,8 +279,8 @@ impl App {
                 };
                 self.state.select(key);
                 match self.state.press_kill(&entry, now) {
-                    KillStep::Armed => {}
-                    KillStep::Execute => self.worker.send(Command::Kill(key)),
+                    KillStep::Armed | KillStep::Refused => {}
+                    KillStep::Execute => self.worker.send(Command::Kill(Box::new(entry))),
                     KillStep::RelaunchAsAdmin => {
                         if platform::relaunch_as_admin() {
                             self.quitting = true;

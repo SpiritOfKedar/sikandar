@@ -92,9 +92,10 @@ fn render(entries: &[PortEntry], args: ListArgs, style: Style) -> String {
         let mut row = vec![
             comfy_table::Cell::new(e.port),
             style.tag_cell(e.kind.tag().unwrap_or("-")),
-            match &e.project {
-                Some(p) => comfy_table::Cell::new(&p.name),
-                None => style.dim_cell("-"),
+            match (&e.container, &e.project) {
+                (Some(c), _) => comfy_table::Cell::new(format!("{} (container)", c.name)),
+                (None, Some(p)) => comfy_table::Cell::new(&p.name),
+                (None, None) => style.dim_cell("-"),
             },
             style.dim_cell(e.pid),
             comfy_table::Cell::new(process_label(e)),

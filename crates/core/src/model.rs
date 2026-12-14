@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use crate::docker::Container;
 use crate::fingerprint::Kind;
 use crate::project::Project;
 
@@ -68,6 +69,9 @@ pub struct PortEntry {
     pub kind: Kind,
     /// The project the process was started from, if one could be found.
     pub project: Option<Project>,
+    /// The Docker container that published this port, when Docker's backend
+    /// holds it on the container's behalf.
+    pub container: Option<Container>,
     /// Whether this belongs to the OS or a system service.
     pub is_system: bool,
     /// Whether terminating the process requires an elevated token.
@@ -151,6 +155,8 @@ pub struct KillReport {
     /// Descendants that could not be terminated (the root never appears here:
     /// a root failure is returned as an error instead).
     pub failed: Vec<FailedKill>,
+    /// The container that was stopped instead of killing processes, if any.
+    pub container: Option<Container>,
     /// Ports held by the tree before the kill that are now free.
     pub ports_released: Vec<u16>,
     /// Ports held by the tree before the kill that are still bound.

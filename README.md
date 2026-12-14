@@ -131,13 +131,27 @@ License 1.1 (`assets/fonts/*-OFL.txt`).
 
 ## Development
 
+UI changes follow the design system in [DESIGN.md](DESIGN.md): its principles,
+spring motion, materials and the tokens in `crates/app/src/theme.rs`, plus a
+review checklist.
+
 ```powershell
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+## Docker
+
+Ports published by Docker Desktop containers (`-p 5432:5432`) are held on
+Windows by Docker's backend, so Sikandar asks `docker ps` which container
+published each one and shows the container name and image instead of
+`com.docker.backend`. Stop runs `docker stop <container>`; it never kills
+Docker's engine, which would take every container down. Search matches
+container names and images (`p:postgres`). When Docker is not running, these
+ports simply show without container names.
+
 ## Not yet
 
-macOS/Linux, Docker container names, toasts, a settings window, an installer,
+macOS/Linux, toasts, a settings window, an installer,
 code signing and auto-update are not implemented (`TODO(v2)` in the source).

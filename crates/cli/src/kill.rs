@@ -32,7 +32,12 @@ pub fn run(ports: &[u16], yes: bool, no_tree: bool) -> Result<Outcome> {
             continue;
         }
         for entry in targets {
-            if !done.insert((entry.pid, entry.start_time)) {
+            // Containers share Docker's backend process: dedupe by container.
+            let target = match &entry.container {
+                Some(c) => c.id.clone(),
+                None => format!("{}/{}", entry.pid, entry.start_time),
+            };
+            if !done.insert(target) {
                 continue;
             }
             if !yes && !confirm(&mut scanner, entry, opts, out_style)? {
@@ -53,7 +58,25 @@ fn kill_one(
     out: Style,
     err: Style,
 ) -> Outcome {
-    match scanner.kill(e.pid, e.start_time, opts) {
+    match scanner.kill_entry(e, opts) {
+        Ok(report) if report.container.is_some() => {
+            let name = report.container.as_ref().map_or("", |c| c.name.as_str());
+            let state = if report.ports_still_open.is_empty() {
+                "port free"
+            } else {
+                "port still bound"
+            };
+            println!(
+                "Stopped container {name} :{} {}",
+                e.port,
+                out.dim(&format!("· docker stop · {state}"))
+            );
+            if report.ports_still_open.is_empty() {
+                Outcome::Ok
+            } else {
+                Outcome::Error
+            }
+        }
         Ok(report) => {
             let count = report.killed.len();
             let plural = if count == 1 { "process" } else { "processes" };
@@ -111,6 +134,14 @@ fn kill_one(
 }
 
 fn confirm(scanner: &mut Scanner, e: &PortEntry, opts: KillOptions, style: Style) -> Result<bool> {
+    if let Some(c) = &e.container {
+        print!(
+            "Stop container {} {} (docker stop)? [y/N] ",
+            c.name,
+            style.dim(&format!("{} · :{}", c.image, e.port))
+        );
+        return read_yes();
+    }
     let children = if opts.tree {
         let tree = scanner.process_tree(e.pid);
         let target_depth = tree.iter().find(|n| n.is_target).map_or(0, |n| n.depth);
@@ -137,6 +168,11 @@ fn confirm(scanner: &mut Scanner, e: &PortEntry, opts: KillOptions, style: Style
         e.port,
         style.dim(&format!("pid {}", e.pid))
     );
+    read_yes()
+}
+
+/// Reads a y/N answer from stdin after flushing the prompt.
+fn read_yes() -> Result<bool> {
     std::io::stdout().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;

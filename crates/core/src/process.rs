@@ -105,6 +105,7 @@ impl ProcessTable {
                     is_system: info.is_system,
                     kind: info.kind,
                     project: info.project,
+                    container: None,
                     needs_elevation: info.needs_elevation,
                     memory_bytes,
                     cpu_percent,

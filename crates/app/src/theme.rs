@@ -1,5 +1,6 @@
 //! Design tokens (colours, sizes, motion) and font setup. Colours are defined
-//! here and nowhere else.
+//! here and nowhere else. The rules for using them are in `DESIGN.md` at the
+//! repository root; keep the two in step when a token changes.
 //!
 //! The palette follows the layered model of Apple's interfaces: a system
 //! material (Windows 11 Acrylic or Mica) behind everything, a translucent tint

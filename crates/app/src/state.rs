@@ -5,15 +5,20 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use sikandar_core::{EntryKey, KillReport, PortEntry};
+use sikandar_core::{EntryKey, KillReport, Kind, PortEntry};
 
 use crate::query::Query;
 use crate::theme::motion;
 use crate::worker::KillFailure;
 
+/// Shown when Stop is pressed on Docker's engine rather than a container.
+pub const DOCKER_ENGINE: &str = "Docker's engine — stop a container or quit Docker";
+
 /// What pressing Kill on a row should do now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KillStep {
+    /// Nothing to stop here (Docker's engine); an explanation is shown.
+    Refused,
     /// First press: show the confirmation pill.
     Armed,
     /// Second press within the window: kill the tree.
@@ -95,6 +100,9 @@ impl State {
             Err(KillFailure::AccessDenied) => {
                 self.errors
                     .insert(key, "Access denied — needs admin".to_owned());
+            }
+            Err(KillFailure::DockerEngine) => {
+                self.errors.insert(key, DOCKER_ENGINE.to_owned());
             }
             Err(KillFailure::Other(message)) => {
                 self.errors.insert(key, format!("Kill failed: {message}"));
@@ -270,6 +278,12 @@ impl State {
     /// Handles a Kill press on `entry`.
     pub fn press_kill(&mut self, entry: &PortEntry, now: Instant) -> KillStep {
         let key = entry.key();
+        if entry.kind == Kind::Docker && entry.container.is_none() {
+            // Docker's engine serves every container: explain instead of arming.
+            self.confirm = None;
+            self.errors.insert(key, DOCKER_ENGINE.to_owned());
+            return KillStep::Refused;
+        }
         let window = Duration::from_secs_f32(motion::CONFIRM_SECS);
         let armed = self
             .confirm
@@ -352,6 +366,7 @@ mod tests {
                 root: PathBuf::from(format!(r"C:\src\{name}")),
                 manifest: Manifest::PackageJson,
             }),
+            container: None,
             is_system: false,
             needs_elevation: false,
             memory_bytes: 0,
@@ -435,6 +450,25 @@ mod tests {
     }
 
     #[test]
+    fn docker_engine_rows_are_refused_but_containers_arm() {
+        let mut state = sample();
+        let engine = entry(2375, 9, Kind::Docker, None);
+        let t0 = Instant::now();
+        assert_eq!(state.press_kill(&engine, t0), KillStep::Refused);
+        assert!(!state.is_confirming(engine.key()));
+        assert_eq!(state.error(engine.key()), Some(DOCKER_ENGINE));
+
+        let mut container = entry(5432, 9, Kind::Docker, None);
+        container.container = Some(sikandar_core::Container {
+            id: "0123456789abcdef".to_owned(),
+            name: "db".to_owned(),
+            image: "postgres:16".to_owned(),
+        });
+        assert_eq!(state.press_kill(&container, t0), KillStep::Armed);
+        assert_eq!(state.press_kill(&container, t0), KillStep::Execute);
+    }
+
+    #[test]
     fn elevated_rows_offer_relaunch() {
         let mut state = sample();
         let mut e = entry(5432, 2, Kind::Postgres, None);
@@ -453,6 +487,7 @@ mod tests {
             root_pid: 1,
             killed: Vec::new(),
             failed: Vec::new(),
+            container: None,
             ports_released: vec![5173],
             ports_still_open: Vec::new(),
         };

@@ -70,6 +70,9 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
                         );
                     }
                     ui.add_space(28.0);
+                    if container_card(ui, entry, view) {
+                        ui.add_space(24.0);
+                    }
                     process_card(ui, entry, view);
                     ui.add_space(24.0);
                     location_card(ui, entry, view);
@@ -133,7 +136,13 @@ fn actions(ui: &mut Ui, entry: &PortEntry, state: &State, view: &mut View<'_>) {
     } else if state.is_confirming(key) && entry.needs_elevation {
         ("As admin?", ButtonStyle::Prominent)
     } else if state.is_confirming(key) {
-        ("Kill tree?", ButtonStyle::Danger)
+        // The tile is narrow: the danger colour carries the meaning.
+        let label = if entry.container.is_some() {
+            "Stop it?"
+        } else {
+            "Kill tree?"
+        };
+        (label, ButtonStyle::Danger)
     } else {
         ("Stop", ButtonStyle::Tonal)
     };
@@ -164,7 +173,7 @@ fn actions(ui: &mut Ui, entry: &PortEntry, state: &State, view: &mut View<'_>) {
             stop_label,
             stop_style,
             Action::Kill(key),
-            "Stop   Ctrl+K",
+            widgets::stop_tip(entry),
         ),
     ];
     ui.horizontal(|ui| {
@@ -176,6 +185,24 @@ fn actions(ui: &mut Ui, entry: &PortEntry, state: &State, view: &mut View<'_>) {
             }
         }
     });
+}
+
+/// The Docker container behind the port, if any. Returns whether it drew.
+fn container_card(ui: &mut Ui, entry: &PortEntry, view: &View<'_>) -> bool {
+    let Some(container) = &entry.container else {
+        return false;
+    };
+    section_title(ui, "Container", view);
+    card(ui, view, |ui| {
+        key_value(ui, "Name", container.name.clone(), Face::Ui, view);
+        separator(ui, view);
+        key_value(ui, "Image", container.image.clone(), Face::Ui, view);
+        separator(ui, view);
+        key_value(ui, "ID", container.short_id().to_owned(), Face::Mono, view);
+        separator(ui, view);
+        key_value(ui, "Stops with", "docker stop".to_owned(), Face::Mono, view);
+    });
+    true
 }
 
 /// Short facts as label-value lines.

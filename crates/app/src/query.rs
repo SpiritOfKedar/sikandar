@@ -3,7 +3,7 @@
 //!
 //! | Term                              | Matches                                         |
 //! | --------------------------------- | ----------------------------------------------- |
-//! | `web`                             | port, project, kind, process, command line, path |
+//! | `web`                             | port, project or container, kind, process, command line, path |
 //! | `517`, `:5173`                    | ports containing the digits, or that exact PID  |
 //! | `3000-3999`, `>8000`, `<=1024`    | port ranges                                     |
 //! | `port:` `kind:` `project:` `proc:` `pid:` `cmd:` `path:` | one field only            |
@@ -202,7 +202,14 @@ fn field_matches(entry: &PortEntry, field: Field, needle: &str) -> bool {
             entry.kind.tag().is_some_and(has)
                 || (entry.kind != Kind::Unknown && has(entry.kind.label()))
         }
-        Field::Project => entry.project.as_ref().is_some_and(|p| has(&p.name)),
+        // A container stands in for a project: its name and image match too.
+        Field::Project => {
+            entry.project.as_ref().is_some_and(|p| has(&p.name))
+                || entry
+                    .container
+                    .as_ref()
+                    .is_some_and(|c| has(&c.name) || has(&c.image))
+        }
         Field::Process => has(&entry.process_name),
         Field::Command => entry.cmdline.iter().any(|arg| has(arg)),
         Field::Path => [
@@ -240,6 +247,7 @@ mod tests {
                 root: PathBuf::from(format!(r"C:\src\{name}")),
                 manifest: Manifest::PackageJson,
             }),
+            container: None,
             is_system: false,
             needs_elevation: false,
             memory_bytes: 0,

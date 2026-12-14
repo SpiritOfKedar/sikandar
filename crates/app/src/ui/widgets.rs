@@ -309,9 +309,12 @@ pub(super) fn switch(
     painter.circle_filled(knob, knob_radius, Color32::WHITE);
 }
 
-/// The main name of a row: the project, else the recognised kind, else the
-/// executable.
+/// The main name of a row: the container, else the project, else the
+/// recognised kind, else the executable.
 pub(super) fn primary_text(entry: &PortEntry) -> String {
+    if let Some(container) = &entry.container {
+        return container.name.clone();
+    }
     match (&entry.project, entry.kind) {
         (Some(project), _) => project.name.clone(),
         (None, Kind::Unknown) => exe_stem(&entry.process_name),
@@ -320,8 +323,11 @@ pub(super) fn primary_text(entry: &PortEntry) -> String {
 }
 
 /// The second line of a row: what the title does not already say, among
-/// kind, executable and PID.
+/// kind, executable and PID; for a container, its image.
 pub(super) fn subtitle(entry: &PortEntry) -> String {
+    if let Some(container) = &entry.container {
+        return format!("{}  ·  Docker container", container.image);
+    }
     let title = primary_text(entry);
     let mut parts = Vec::new();
     if entry.kind != Kind::Unknown && entry.kind.label() != title {
@@ -333,6 +339,26 @@ pub(super) fn subtitle(entry: &PortEntry) -> String {
     }
     parts.push(format!("PID {}", entry.pid));
     parts.join("  ·  ")
+}
+
+/// The second-press label of Stop: what will actually happen.
+pub(super) fn confirm_label(entry: &PortEntry) -> &'static str {
+    if entry.container.is_some() {
+        "Stop container?"
+    } else {
+        "Kill tree?"
+    }
+}
+
+/// Tooltip of the Stop action.
+pub(super) fn stop_tip(entry: &PortEntry) -> &'static str {
+    if entry.container.is_some() {
+        "Stop container (docker stop)   Ctrl+K"
+    } else if entry.needs_elevation {
+        "Stop (needs admin)   Ctrl+K"
+    } else {
+        "Stop   Ctrl+K"
+    }
 }
 
 /// `node.exe` → `node`.
@@ -391,6 +417,7 @@ mod tests {
             cwd: None,
             kind: Kind::Unknown,
             project: None,
+            container: None,
             is_system: false,
             needs_elevation: false,
             memory_bytes: 0,

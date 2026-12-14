@@ -23,8 +23,8 @@ pub enum Command {
     SetVisible(bool),
     /// Include or hide system processes; triggers a scan.
     SetIncludeSystem(bool),
-    /// Kill the process tree behind `key`.
-    Kill(EntryKey),
+    /// Stop what serves this row: its container, or its process tree.
+    Kill(Box<PortEntry>),
 }
 
 /// A result from the worker.
@@ -46,6 +46,8 @@ pub enum Update {
 pub enum KillFailure {
     /// Elevation is required.
     AccessDenied,
+    /// The row is Docker's engine itself, which is never killed.
+    DockerEngine,
     /// The process exited or was replaced already.
     Gone,
     /// Anything else, with a short message.
@@ -56,6 +58,8 @@ impl From<Error> for KillFailure {
     fn from(err: Error) -> Self {
         match err {
             Error::AccessDenied { .. } => Self::AccessDenied,
+            Error::DockerEngine { .. } => Self::DockerEngine,
+            Error::Docker { reason, .. } => Self::Other(reason),
             Error::ProcessGone { .. } | Error::PidReused { .. } => Self::Gone,
             other => Self::Other(other.to_string()),
         }
@@ -125,9 +129,10 @@ fn run(commands: &Receiver<Command>, updates: &Sender<Update>, notify: &dyn Fn()
                 opts.include_system = include;
                 true
             }
-            Ok(Command::Kill(key)) => {
+            Ok(Command::Kill(entry)) => {
+                let key = entry.key();
                 let result = scanner
-                    .kill(key.pid, key.start_time, KillOptions::default())
+                    .kill_entry(&entry, KillOptions::default())
                     .map_err(KillFailure::from);
                 if !send(Update::Killed { key, result }) {
                     return;

@@ -11,6 +11,7 @@
 //! # }
 //! ```
 
+pub mod docker;
 pub mod error;
 pub mod fingerprint;
 pub mod format;
@@ -22,6 +23,7 @@ mod killer;
 mod platform;
 mod process;
 
+pub use docker::Container;
 pub use error::{Error, Result};
 pub use fingerprint::Kind;
 pub use killer::KillOptions;
@@ -29,7 +31,12 @@ pub use model::{EntryKey, FailedKill, KillReport, KilledProcess, PortEntry, Prot
 pub use platform::is_elevated;
 pub use project::{Manifest, Project};
 
+use std::time::{Duration, Instant};
+
 use process::ProcessTable;
+
+/// How long a `docker ps` answer is reused before asking again.
+const DOCKER_TTL: Duration = Duration::from_secs(5);
 
 /// What [`scan`] returns.
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,6 +52,8 @@ pub struct ScanOptions {
 /// computed only once per process instance.
 pub struct Scanner {
     table: ProcessTable,
+    /// The last `docker ps` answer and when it was taken.
+    docker: Option<(Instant, Option<docker::PublishedPorts>)>,
 }
 
 impl Scanner {
@@ -52,6 +61,7 @@ impl Scanner {
     pub fn new() -> Result<Self> {
         Ok(Self {
             table: ProcessTable::new()?,
+            docker: None,
         })
     }
 
@@ -60,8 +70,53 @@ impl Scanner {
         let listeners = scanner::list_listeners(opts.include_udp)?;
         self.table.refresh();
         let mut entries = self.table.enrich(listeners);
+        self.attach_containers(&mut entries);
         entries.retain(|e| opts.include_system || !e.is_system);
         Ok(entries)
+    }
+
+    /// Names the container behind each port that Docker (or the WSL relay it
+    /// uses) holds. Docker is only asked when such a port exists, at most once
+    /// per [`DOCKER_TTL`].
+    fn attach_containers(&mut self, entries: &mut Vec<PortEntry>) {
+        let held_by_docker = |e: &PortEntry| matches!(e.kind, Kind::Docker | Kind::Wsl);
+        if !entries.iter().any(held_by_docker) {
+            return;
+        }
+        let fresh = self
+            .docker
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < DOCKER_TTL);
+        if !fresh {
+            self.docker = Some((Instant::now(), docker::published_ports()));
+        }
+        let Some((_, Some(published))) = &self.docker else {
+            return;
+        };
+        for entry in entries.iter_mut().filter(|e| held_by_docker(e)) {
+            if let Some(container) = published.get(&(entry.port, entry.protocol)) {
+                entry.container = Some(container.clone());
+                // `docker stop` needs no elevation, whoever owns the backend.
+                entry.needs_elevation = false;
+                entry.is_system = false;
+            }
+        }
+        merge_relay_rows(entries);
+    }
+
+    /// Stops whatever serves `entry`: its container with `docker stop` when
+    /// Docker published the port, otherwise the process (tree) behind it, as
+    /// [`Scanner::kill`] does. Docker's own engine is never killed.
+    pub fn kill_entry(&mut self, entry: &PortEntry, opts: KillOptions) -> Result<KillReport> {
+        match &entry.container {
+            Some(container) => {
+                let report = killer::stop_container(entry, container);
+                // The container list changed; ask Docker again on the next scan.
+                self.docker = None;
+                report
+            }
+            None => self.kill(entry.pid, entry.start_time, opts),
+        }
     }
 
     /// Kills the process `pid`, verifying it is still the instance that started
@@ -82,6 +137,37 @@ impl Scanner {
     }
 }
 
+/// Docker Desktop publishes a container port twice: through its backend (all
+/// interfaces) and through the WSL relay (`::1`). Both rows are the same
+/// container, so the relay row is folded into the backend row.
+fn merge_relay_rows(entries: &mut Vec<PortEntry>) {
+    let is_relay = |e: &PortEntry| e.kind == Kind::Wsl && e.container.is_some();
+    let relayed: Vec<(u16, Protocol, Vec<std::net::IpAddr>)> = entries
+        .iter()
+        .filter(|e| is_relay(e))
+        .map(|e| (e.port, e.protocol, e.addresses.clone()))
+        .collect();
+    let mut merged = std::collections::HashSet::new();
+    for (port, protocol, addresses) in relayed {
+        let backend = entries.iter_mut().find(|e| {
+            e.kind == Kind::Docker
+                && e.container.is_some()
+                && e.port == port
+                && e.protocol == protocol
+        });
+        if let Some(backend) = backend {
+            for address in addresses {
+                if !backend.addresses.contains(&address) {
+                    backend.addresses.push(address);
+                }
+            }
+            backend.addresses.sort();
+            merged.insert((port, protocol));
+        }
+    }
+    entries.retain(|e| !(is_relay(e) && merged.contains(&(e.port, e.protocol))));
+}
+
 /// One-shot scan. Prefer [`Scanner`] when scanning repeatedly.
 pub fn scan(opts: &ScanOptions) -> Result<Vec<PortEntry>> {
     Scanner::new()?.scan(opts)
@@ -95,6 +181,51 @@ pub fn kill(pid: u32, expected_start_time: u64, opts: KillOptions) -> Result<Kil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn docker_row(kind: Kind, pid: u32, address: std::net::IpAddr) -> PortEntry {
+        PortEntry {
+            port: 5432,
+            protocol: Protocol::Tcp,
+            addresses: vec![address],
+            pid,
+            start_time: 1,
+            process_name: String::new(),
+            exe: None,
+            cmdline: Vec::new(),
+            cwd: None,
+            kind,
+            project: None,
+            container: Some(Container {
+                id: "abc".to_owned(),
+                name: "db".to_owned(),
+                image: "postgres".to_owned(),
+            }),
+            is_system: false,
+            needs_elevation: false,
+            memory_bytes: 0,
+            cpu_percent: 0.0,
+        }
+    }
+
+    #[test]
+    fn relay_rows_fold_into_the_docker_backend_row() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        let any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+        let loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let mut entries = vec![
+            docker_row(Kind::Docker, 10, any),
+            docker_row(Kind::Wsl, 20, loopback),
+        ];
+        merge_relay_rows(&mut entries);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].pid, 10);
+        assert_eq!(entries[0].addresses, vec![any, loopback]);
+
+        // A relay row with no backend row is kept: it is the only way in.
+        let mut alone = vec![docker_row(Kind::Wsl, 20, loopback)];
+        merge_relay_rows(&mut alone);
+        assert_eq!(alone.len(), 1);
+    }
 
     #[test]
     fn scan_hides_system_by_default() -> Result<()> {

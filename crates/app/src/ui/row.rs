@@ -519,11 +519,7 @@ fn action_buttons(
     view: &mut View<'_>,
 ) {
     let key = entry.key();
-    let kill_tip = if entry.needs_elevation {
-        "Stop (needs admin)   Ctrl+K"
-    } else {
-        "Stop   Ctrl+K"
-    };
+    let kill_tip = widgets::stop_tip(entry);
     let buttons = [
         (
             icon::ARROW_SQUARE_OUT,
@@ -568,7 +564,11 @@ fn confirm_pill(
             view.c(|p| p.on_accent),
         )
     } else {
-        ("Kill tree?", view.c(|p| p.danger), view.c(|p| p.on_danger))
+        (
+            widgets::confirm_label(entry),
+            view.c(|p| p.danger),
+            view.c(|p| p.on_danger),
+        )
     };
     // Grows in from the trailing edge on a spring.
     let grow = view.spring(
