@@ -23,7 +23,8 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>, pulse: f32) 
 
     let left = match state.flash_text() {
         Some(flash) => flash.to_owned(),
-        None => format!("{} listening", state.listening()),
+        None if state.filter().is_empty() => format!("{} listening", state.listening()),
+        None => format!("{} of {} shown", state.shown(), state.listening()),
     };
     let count_rect = painter.text(
         pos2(rect.left() + metrics::PAD_X, y),
@@ -41,7 +42,7 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>, pulse: f32) 
     );
 
     // "Show system" toggle: a small switch followed by its label.
-    let switch = Rect::from_center_size(pos2(dot.right() + 8.0 + 11.0, y), vec2(22.0, 12.0));
+    let switch = Rect::from_center_size(pos2(dot.right() + 10.0 + 13.0, y), vec2(26.0, 14.0));
     let label_galley = painter.layout_no_wrap("Show system".to_owned(), small, muted);
     let hit = Rect::from_min_max(
         pos2(switch.left() - 2.0, rect.top()),
@@ -57,11 +58,11 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>, pulse: f32) 
     let track = if on { text } else { faint };
     painter.rect_stroke(switch, 6, Stroke::new(1.0, track), StrokeKind::Inside);
     let knob_x = if on {
-        switch.right() - 6.0
+        switch.right() - 7.0
     } else {
-        switch.left() + 6.0
+        switch.left() + 7.0
     };
-    painter.circle_filled(pos2(knob_x, y), 3.5, track);
+    painter.circle_filled(pos2(knob_x, y), 4.0, track);
     let label_color = if on || response.hovered() {
         text
     } else {

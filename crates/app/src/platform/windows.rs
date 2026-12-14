@@ -11,7 +11,8 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HWND, POINT, RECT,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -56,7 +57,17 @@ impl Window {
     /// Returns false when DWM cannot draw the border (Windows 10), in which case
     /// the UI draws its own.
     pub fn apply_chrome(self, border: Rgb) -> bool {
-        let corner = DWMWCP_ROUND;
+        self.set_rounded(true);
+        self.set_border_color(border)
+    }
+
+    /// Rounded corners for the floating panel, square ones when it fills the screen.
+    pub fn set_rounded(self, rounded: bool) {
+        let corner = if rounded {
+            DWMWCP_ROUND
+        } else {
+            DWMWCP_DONOTROUND
+        };
         // SAFETY: valid HWND and a pointer to a correctly sized attribute value.
         unsafe {
             let _ = DwmSetWindowAttribute(
@@ -66,7 +77,6 @@ impl Window {
                 size_of_u32(&corner),
             );
         }
-        self.set_border_color(border)
     }
 
     /// Updates the DWM border colour. Returns false if unsupported.
@@ -135,6 +145,44 @@ impl Window {
         }
     }
 
+    /// The window rectangle.
+    pub fn rect(self) -> Option<PhysicalRect> {
+        let mut rect = RECT::default();
+        // SAFETY: valid HWND and out pointer.
+        unsafe { GetWindowRect(self.0, &mut rect) }.ok()?;
+        Some(PhysicalRect::from(rect))
+    }
+
+    /// Moves and resizes the window.
+    pub fn set_rect(self, r: PhysicalRect) {
+        // SAFETY: valid HWND; position and size only.
+        unsafe {
+            let _ = SetWindowPos(
+                self.0,
+                None,
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// The work area (the screen minus the taskbar) of the window's monitor.
+    pub fn work_area(self) -> Option<PhysicalRect> {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: valid HWND, then a valid monitor handle and out pointer.
+        let ok = unsafe {
+            let monitor = MonitorFromWindow(self.0, MONITOR_DEFAULTTONEAREST);
+            GetMonitorInfoW(monitor, &mut info).as_bool()
+        };
+        ok.then(|| PhysicalRect::from(info.rcWork))
+    }
+
     /// DPI scale of the monitor the window is on (1.0 = 96 DPI).
     fn scale(self) -> f32 {
         // SAFETY: valid HWND.
@@ -164,6 +212,17 @@ pub struct PhysicalRect {
     pub width: i32,
     /// Height.
     pub height: i32,
+}
+
+impl From<RECT> for PhysicalRect {
+    fn from(r: RECT) -> Self {
+        Self {
+            x: r.left,
+            y: r.top,
+            width: r.right - r.left,
+            height: r.bottom - r.top,
+        }
+    }
 }
 
 /// Where the taskbar sits, inferred from the monitor and work-area rectangles.

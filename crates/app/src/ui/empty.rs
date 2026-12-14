@@ -6,9 +6,13 @@ use super::{Action, View};
 use crate::state::State;
 use crate::theme::{font, type_size, Face};
 
-const HINT: &str = "↑↓ select   Enter open   Ctrl+O folder   Ctrl+K kill   Esc hide";
+const KEYS: &str = "↑↓ select   Enter open   Ctrl+O folder   Ctrl+K stop   F11 full screen";
+const SYNTAX: [&str; 2] = [
+    "kind:vite   p:web   proc:java   pid:1234   cmd:--inspect",
+    "3000-3999   >8000   is:dev   is:admin   -node",
+];
 
-/// Draws the centered message for an empty list.
+/// Draws the centred message for an empty list.
 pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
     if !state.has_scanned() {
         return;
@@ -19,17 +23,18 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
     let muted = view.c(|p| p.muted);
     let faint = view.c(|p| p.faint);
     let primary = font(Face::Ui, type_size::PRIMARY);
+    let small = font(Face::Ui, type_size::SMALL);
 
     if let Some(error) = state.scan_error() {
         let message = painter.text(
-            pos2(center.x, center.y - 10.0),
+            pos2(center.x, center.y - 12.0),
             Align2::CENTER_CENTER,
             format!("Couldn't read ports: {error}"),
             primary.clone(),
             muted,
         );
         let retry = painter.text(
-            pos2(center.x, message.bottom() + 12.0),
+            pos2(center.x, message.bottom() + 14.0),
             Align2::CENTER_CENTER,
             "Retry",
             primary,
@@ -53,23 +58,48 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
         return;
     }
 
-    let message = if state.filter().is_empty() {
-        "No dev servers running."
-    } else {
-        "No matches."
-    };
+    if state.filter().is_empty() {
+        let line = painter.text(
+            pos2(center.x, center.y - 12.0),
+            Align2::CENTER_CENTER,
+            "No dev servers running.",
+            primary,
+            muted,
+        );
+        painter.text(
+            pos2(center.x, line.bottom() + 14.0),
+            Align2::CENTER_CENTER,
+            KEYS,
+            small,
+            faint,
+        );
+        return;
+    }
+
+    // No matches: teach the search syntax.
     let line = painter.text(
-        pos2(center.x, center.y - 10.0),
+        pos2(center.x, center.y - 30.0),
         Align2::CENTER_CENTER,
-        message,
+        "No matches.",
         primary,
         muted,
     );
+    let mut y = line.bottom() + 18.0;
     painter.text(
-        pos2(center.x, line.bottom() + 12.0),
+        pos2(center.x, y),
         Align2::CENTER_CENTER,
-        HINT,
-        font(Face::Ui, type_size::SMALL),
+        "Search also understands",
+        small.clone(),
         faint,
     );
+    for example in SYNTAX {
+        y += 22.0;
+        painter.text(
+            pos2(center.x, y),
+            Align2::CENTER_CENTER,
+            example,
+            font(Face::Mono, type_size::SMALL),
+            muted,
+        );
+    }
 }

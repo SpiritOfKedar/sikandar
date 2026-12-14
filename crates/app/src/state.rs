@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use sikandar_core::{EntryKey, KillReport, PortEntry};
 
+use crate::query::Query;
 use crate::theme::motion;
 use crate::worker::KillFailure;
 
@@ -41,6 +42,7 @@ pub struct State {
     entries: Vec<PortEntry>,
     leaving: Vec<(PortEntry, Instant)>,
     filter: String,
+    query: Query,
     selected: Option<EntryKey>,
     confirm: Option<(EntryKey, Instant)>,
     pending: HashSet<EntryKey>,
@@ -136,15 +138,12 @@ impl State {
         &self.filter
     }
 
-    /// Sets the filter. A number that exactly matches a visible port selects it.
+    /// Sets the filter (see [`crate::query`]). A query that is exactly one port
+    /// number selects that port's row.
     pub fn set_filter(&mut self, text: String) {
+        self.query = Query::parse(&text);
         self.filter = text;
-        let wanted = self
-            .filter
-            .trim()
-            .trim_start_matches(':')
-            .parse::<u16>()
-            .ok();
+        let wanted = self.query.exact_port();
         let exact = wanted.and_then(|port| self.ordered().into_iter().find(|e| e.port == port));
         if let Some(entry) = exact {
             self.selected = Some(entry.key());
@@ -155,6 +154,7 @@ impl State {
     /// Clears the filter and any armed confirmation (used when the panel hides).
     pub fn reset_transient(&mut self) {
         self.filter.clear();
+        self.query = Query::default();
         self.confirm = None;
         self.ensure_selection();
     }
@@ -198,8 +198,16 @@ impl State {
                     .map(|(e, _)| e)
                     .filter(|e| !live.contains(&e.key())),
             )
-            .filter(|e| matches_filter(e, &self.filter))
+            .filter(|e| self.query.matches(e))
             .collect()
+    }
+
+    /// Number of live entries that match the filter.
+    pub fn shown(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| self.query.matches(e))
+            .count()
     }
 
     /// Number of live entries (the footer and tray count).
@@ -326,23 +334,6 @@ fn group_sort_key(entry: &PortEntry) -> (bool, String) {
     }
 }
 
-/// Whether `entry` matches the filter: by port, project, kind or process name.
-pub fn matches_filter(entry: &PortEntry, filter: &str) -> bool {
-    let query = filter.trim().trim_start_matches(':').to_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let tag = entry.kind.tag().unwrap_or_default().to_lowercase();
-    entry.port.to_string().contains(&query)
-        || entry
-            .project
-            .as_ref()
-            .is_some_and(|p| p.name.to_lowercase().contains(&query))
-        || tag.contains(&query)
-        || entry.kind.label().to_lowercase().contains(&query)
-        || entry.process_name.to_lowercase().contains(&query)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,15 +378,6 @@ mod tests {
             entry(5432, 2, Kind::Postgres, None),
             entry(3000, 4, Kind::NextJs, Some("roomies-web")),
         ])
-    }
-
-    #[test]
-    fn filter_matches_port_project_kind_and_process() {
-        let e = entry(5173, 1, Kind::Vite, Some("roomies-web"));
-        for q in ["517", ":5173", "ROOMIES", "vite", "node", ""] {
-            assert!(matches_filter(&e, q), "{q}");
-        }
-        assert!(!matches_filter(&e, "postgres"));
     }
 
     #[test]

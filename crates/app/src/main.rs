@@ -4,6 +4,7 @@
 
 mod hotkey;
 mod platform;
+mod query;
 mod state;
 mod theme;
 mod tray;
@@ -59,6 +60,12 @@ struct App {
     bring_to_front: bool,
     refreshed_at: Option<Instant>,
     quitting: bool,
+    /// Full-screen mode: the panel fills the work area and stays open.
+    expanded: bool,
+    /// Where the compact panel was before going full screen.
+    compact_rect: Option<PhysicalRect>,
+    /// Whether the window has keyboard focus.
+    focused: bool,
 }
 
 impl App {
@@ -99,6 +106,9 @@ impl App {
             bring_to_front: false,
             refreshed_at: None,
             quitting: false,
+            expanded: false,
+            compact_rect: None,
+            focused: false,
         })
     }
 
@@ -111,7 +121,7 @@ impl App {
                 self.native_border = w.set_border_color(palette.border);
             }
         }
-        if let Some(w) = self.window {
+        if let Some(w) = self.window.filter(|_| !self.expanded) {
             w.place_near_tray(anchor.or_else(|| self.tray.anchor()));
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -140,7 +150,12 @@ impl App {
                 let just_hidden = self
                     .hidden_at
                     .is_some_and(|t| t.elapsed() < TOGGLE_DEBOUNCE);
-                if self.visible {
+                if self.visible && self.expanded && !self.focused {
+                    // Full screen stays open behind other windows: bring it back.
+                    self.bring_to_front = true;
+                    self.focus_search = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                } else if self.visible {
                     self.hide(ctx);
                 } else if !just_hidden {
                     self.show(ctx, anchor);
@@ -250,7 +265,41 @@ impl App {
             Action::Retry => self.worker.send(Command::Refresh),
             Action::ToggleSystem => self.toggle_system(),
             Action::Hide => self.hide(ctx),
+            Action::ToggleExpanded => self.set_expanded(ctx, !self.expanded),
         }
+    }
+
+    /// Switches between the compact tray panel and full screen (the work area
+    /// of the current monitor, which keeps the taskbar and tray reachable).
+    fn set_expanded(&mut self, ctx: &egui::Context, expanded: bool) {
+        let Some(w) = self.window else {
+            return;
+        };
+        if expanded == self.expanded {
+            return;
+        }
+        if expanded {
+            let Some(work) = w.work_area() else {
+                return;
+            };
+            self.compact_rect = w.rect();
+            w.set_rounded(false);
+            w.set_rect(work);
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::WindowLevel::Normal,
+            ));
+        } else {
+            w.set_rounded(true);
+            match self.compact_rect.take() {
+                Some(rect) => w.set_rect(rect),
+                None => w.place_near_tray(self.tray.anchor()),
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::WindowLevel::AlwaysOnTop,
+            ));
+        }
+        self.expanded = expanded;
+        self.focus_search = true;
     }
 
     fn pulse(&self) -> f32 {
@@ -276,9 +325,11 @@ impl eframe::App for App {
             self.hide(ctx);
         }
         if self.visible {
-            match ctx.input(|i| i.viewport().focused) {
+            let focused = ctx.input(|i| i.viewport().focused);
+            self.focused = focused == Some(true);
+            match focused {
                 Some(true) => self.focused_since_show = true,
-                Some(false) if self.focused_since_show => self.hide(ctx),
+                Some(false) if self.focused_since_show && !self.expanded => self.hide(ctx),
                 _ => {}
             }
         }
@@ -303,7 +354,8 @@ impl eframe::App for App {
             ui::PanelInput {
                 state: &mut self.state,
                 palette: &self.palette,
-                draw_border: !self.native_border,
+                draw_border: !self.native_border && !self.expanded,
+                expanded: self.expanded,
                 focus_search: std::mem::take(&mut self.focus_search),
                 pulse,
                 now: Instant::now(),
@@ -329,8 +381,7 @@ fn main() -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Sikandar")
             .with_inner_size([width, height])
-            .with_min_inner_size([width, metrics::MIN_HEIGHT])
-            .with_max_inner_size([width, metrics::MAX_HEIGHT])
+            .with_min_inner_size(metrics::MIN_SIZE)
             .with_decorations(false)
             .with_resizable(true)
             .with_taskbar(false)

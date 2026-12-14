@@ -114,39 +114,45 @@ impl Palette {
 /// Layout metrics in logical pixels.
 pub mod metrics {
     /// Search bar height.
-    pub const SEARCH_HEIGHT: f32 = 40.0;
+    pub const SEARCH_HEIGHT: f32 = 52.0;
     /// Footer height.
-    pub const FOOTER_HEIGHT: f32 = 28.0;
+    pub const FOOTER_HEIGHT: f32 = 34.0;
     /// List row height.
-    pub const ROW_HEIGHT: f32 = 36.0;
+    pub const ROW_HEIGHT: f32 = 48.0;
     /// Group header height.
-    pub const GROUP_HEIGHT: f32 = 28.0;
+    pub const GROUP_HEIGHT: f32 = 34.0;
+    /// Column header height (full screen only).
+    pub const TABLE_HEADER: f32 = 32.0;
     /// Horizontal padding inside rows, header and footer.
-    pub const PAD_X: f32 = 12.0;
+    pub const PAD_X: f32 = 16.0;
     /// Width of the selection bar on the left edge of a row.
-    pub const ACCENT_BAR: f32 = 2.0;
+    pub const ACCENT_BAR: f32 = 3.0;
     /// Icon size.
-    pub const ICON: f32 = 16.0;
-    /// Hit box of a row icon button.
-    pub const ICON_BUTTON: f32 = 26.0;
-    /// Initial window size.
-    pub const WINDOW_SIZE: [f32; 2] = [440.0, 580.0];
-    /// Height limits for resizing; the width is fixed.
-    pub const MIN_HEIGHT: f32 = 280.0;
-    /// See [`MIN_HEIGHT`].
-    pub const MAX_HEIGHT: f32 = 1200.0;
+    pub const ICON: f32 = 18.0;
+    /// Hit box of an icon button.
+    pub const ICON_BUTTON: f32 = 34.0;
+    /// Height of a labelled button in the detail pane.
+    pub const BUTTON_HEIGHT: f32 = 34.0;
+    /// Width of the detail pane (full screen only).
+    pub const DETAIL_WIDTH: f32 = 360.0;
+    /// Initial size of the compact panel.
+    pub const WINDOW_SIZE: [f32; 2] = [580.0, 720.0];
+    /// Smallest size the compact panel can be resized to.
+    pub const MIN_SIZE: [f32; 2] = [460.0, 360.0];
 }
 
 /// Font sizes in logical pixels.
 pub mod type_size {
+    /// Heading in the detail pane.
+    pub const TITLE: f32 = 22.0;
     /// Port numbers.
-    pub const PORT: f32 = 15.0;
-    /// Primary text.
-    pub const PRIMARY: f32 = 13.0;
+    pub const PORT: f32 = 17.0;
+    /// Primary text and the search field.
+    pub const PRIMARY: f32 = 15.0;
     /// Secondary text.
-    pub const SECONDARY: f32 = 12.0;
-    /// Footer and kind tags.
-    pub const SMALL: f32 = 11.0;
+    pub const SECONDARY: f32 = 13.0;
+    /// Footer, column headers and kind tags.
+    pub const SMALL: f32 = 12.0;
 }
 
 /// Durations of the only animations the UI has.

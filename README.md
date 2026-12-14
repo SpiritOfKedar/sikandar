@@ -44,17 +44,37 @@ when output is not a terminal or `NO_COLOR` is set.
 ## Tray panel
 
 Run `sikandar-app`. Click the tray icon or press **Ctrl+Alt+P** to toggle the
-panel. It hides when it loses focus.
+panel. The compact panel sits above the tray, can be resized from its top and
+left edges, and hides when it loses focus.
 
-| Key            | Action                                   |
-| -------------- | ---------------------------------------- |
-| type           | filter; an exact port number selects it  |
-| ↑ / ↓          | move selection                           |
-| Enter          | open `http://localhost:<port>`           |
-| Ctrl+O         | open the project folder                  |
-| Ctrl+C         | copy the URL                             |
-| Del / Ctrl+K   | kill (press twice within 3s to confirm)  |
-| Esc            | hide                                     |
+**Full screen** (F11 or the corner button) fills the monitor's work area with
+a table — port, kind, name, process, PID, address, memory, CPU, uptime — and a
+detail pane for the selected port with its command line, paths and actions.
+It stays open when another window takes focus; the hotkey brings it back.
+
+| Key            | Action                                              |
+| -------------- | --------------------------------------------------- |
+| type           | search; an exact port number selects it             |
+| ↑ / ↓          | move selection                                      |
+| Enter          | open `http://localhost:<port>`                      |
+| Ctrl+O         | open the project folder                             |
+| Ctrl+C         | copy the URL                                        |
+| Del / Ctrl+K   | stop (press twice within 3s to confirm)             |
+| F11            | full screen on / off                                |
+| Esc            | clear the search, then leave full screen, then hide |
+
+### Search
+
+Space-separated terms; a row must match all of them. Case does not matter.
+
+| Term                              | Matches                                                  |
+| --------------------------------- | -------------------------------------------------------- |
+| `web`                             | port, project, kind, process, command line or path       |
+| `517`, `:5173`                    | ports containing the digits, or that exact PID           |
+| `3000-3999`, `>8000`, `<=1024`    | port ranges                                              |
+| `kind:` `project:` `proc:` `pid:` `port:` `cmd:` `path:` | that field only (`k:` `p:` `pr:` for short) |
+| `is:dev`, `is:admin`, `is:system` | recognised dev servers, needs elevation, system          |
+| `-term`                           | excludes what `term` matches                             |
 
 Rows with a shield need elevation; confirming Kill on them offers to relaunch
 Sikandar as administrator. The tray menu toggles system processes and
