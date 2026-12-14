@@ -1,7 +1,10 @@
-//! The detail pane for the selected port (full screen only): actions and
-//! everything known about the process.
+//! The detail pane for the selected port (full screen only): a centred
+//! header, a row of action tiles, then what is known about the process in
+//! grouped cards.
 
-use egui::{pos2, vec2, Align2, Frame, Label, Margin, RichText, ScrollArea, Sense, Stroke, Ui};
+use egui::{
+    pos2, vec2, Align2, Frame, Label, Margin, Rect, RichText, ScrollArea, Sense, Stroke, Ui,
+};
 use egui_phosphor::regular as icon;
 use sikandar_core::{format, PortEntry};
 
@@ -10,7 +13,11 @@ use super::{Action, View};
 use crate::state::State;
 use crate::theme::{font, type_size, Face};
 
-const BUTTON_GAP: f32 = 10.0;
+const TILE_GAP: f32 = 8.0;
+/// Inner horizontal padding of a card.
+const CARD_PAD: f32 = 14.0;
+/// Height of a key-value line in a card.
+const LINE_HEIGHT: f32 = 40.0;
 
 /// Draws the pane.
 pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
@@ -18,139 +25,169 @@ pub(super) fn show(ui: &mut Ui, state: &State, view: &mut View<'_>) {
     ui.painter().vline(
         rect.left(),
         rect.y_range(),
-        Stroke::new(1.0, view.c(|p| p.border)),
+        Stroke::new(1.0, view.c(|p| p.separator)),
     );
     let Some(entry) = state.selected_entry() else {
-        ui.painter().text(
-            rect.center(),
+        let painter = ui.painter();
+        let center = rect.center();
+        widgets::glyph(
+            painter,
+            pos2(center.x, center.y - 30.0),
+            icon::CURSOR_CLICK,
+            34.0,
+            view.c(|p| p.tertiary),
+        );
+        widgets::text(
+            painter,
+            pos2(center.x, center.y + 8.0),
             Align2::CENTER_CENTER,
-            "Select a port to see its details.",
-            font(Face::Ui, type_size::SECONDARY),
-            view.c(|p| p.faint),
+            "No selection",
+            Face::UiSemibold,
+            type_size::TITLE,
+            view.c(|p| p.secondary),
         );
         return;
     };
     Frame::NONE
-        .inner_margin(Margin::symmetric(24, 20))
+        .inner_margin(Margin::symmetric(20, 0))
         .show(ui, |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    ui.add_space(28.0);
                     heading(ui, entry, view);
-                    ui.add_space(18.0);
+                    ui.add_space(20.0);
                     actions(ui, entry, state, view);
                     if let Some(error) = state.error(entry.key()) {
-                        ui.add_space(10.0);
-                        ui.label(text(error, Face::Ui, view.c(|p| p.danger)));
+                        ui.add_space(12.0);
+                        ui.add(
+                            Label::new(
+                                RichText::new(error)
+                                    .font(font(Face::Ui, type_size::SECONDARY))
+                                    .color(view.c(|p| p.danger)),
+                            )
+                            .wrap(),
+                        );
                     }
+                    ui.add_space(28.0);
+                    process_card(ui, entry, view);
                     ui.add_space(24.0);
-                    facts(ui, entry, view);
+                    location_card(ui, entry, view);
+                    ui.add_space(24.0);
                 });
         });
 }
 
-fn text(value: &str, face: Face, color: egui::Color32) -> RichText {
-    RichText::new(value)
-        .font(font(face, type_size::SECONDARY))
-        .color(color)
-}
-
+/// Tile, port, title and subtitle, centred.
 fn heading(ui: &mut Ui, entry: &PortEntry, view: &View<'_>) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 150.0), Sense::hover());
     let painter = ui.painter();
-    let port = painter.text(
-        pos2(rect.left(), rect.center().y),
-        Align2::LEFT_CENTER,
+    let x = rect.center().x;
+    let tile = Rect::from_center_size(pos2(x, rect.top() + 30.0), vec2(60.0, 60.0));
+    widgets::tile(painter, tile, entry.kind, view);
+    let port = widgets::text(
+        painter,
+        pos2(x, tile.bottom() + 12.0),
+        Align2::CENTER_TOP,
         format!(":{}", entry.port),
-        font(Face::MonoSemibold, type_size::TITLE),
+        Face::Display,
+        type_size::DISPLAY,
         view.c(|p| p.text),
     );
-    if let Some(tag) = entry.kind.tag() {
-        widgets::tag(
-            painter,
-            pos2(port.right() + 12.0, rect.center().y),
-            tag,
-            view,
-        );
-    }
-    ui.add_space(6.0);
-    ui.add(Label::new(
-        RichText::new(primary_text(entry))
-            .font(font(Face::Ui, type_size::PRIMARY))
-            .color(view.c(|p| p.text)),
-    ));
-    ui.add_space(2.0);
-    ui.label(text(
-        &format!("{} · PID {}", exe_stem(&entry.process_name), entry.pid),
-        Face::Ui,
-        view.c(|p| p.muted),
-    ));
+    let title = widgets::paint(
+        painter,
+        pos2(x, port.bottom() + 2.0),
+        Align2::CENTER_TOP,
+        widgets::truncated(
+            widgets::job(
+                primary_text(entry),
+                Face::UiSemibold,
+                type_size::TITLE,
+                view.c(|p| p.text),
+            ),
+            width,
+        ),
+    );
+    widgets::paint(
+        painter,
+        pos2(x, title.bottom() + 3.0),
+        Align2::CENTER_TOP,
+        widgets::truncated(
+            widgets::job(
+                widgets::subtitle(entry),
+                Face::Ui,
+                type_size::SECONDARY,
+                view.c(|p| p.secondary),
+            ),
+            width,
+        ),
+    );
 }
 
 fn actions(ui: &mut Ui, entry: &PortEntry, state: &State, view: &mut View<'_>) {
     let key = entry.key();
-    let width = ((ui.available_width() - BUTTON_GAP) / 2.0).floor();
+    let width = ((ui.available_width() - 3.0 * TILE_GAP) / 4.0).floor();
     let (stop_label, stop_style) = if state.is_pending(key) {
         ("Stopping…", ButtonStyle::Disabled)
     } else if state.is_confirming(key) && entry.needs_elevation {
-        ("Relaunch as admin", ButtonStyle::Accent)
+        ("As admin?", ButtonStyle::Prominent)
     } else if state.is_confirming(key) {
         ("Kill tree?", ButtonStyle::Danger)
     } else {
-        ("Stop", ButtonStyle::Plain)
+        ("Stop", ButtonStyle::Tonal)
     };
-    let buttons = [
-        [
-            (
-                icon::ARROW_SQUARE_OUT,
-                "Open in browser",
-                ButtonStyle::Plain,
-                Action::Open(key),
-            ),
-            (
-                icon::FOLDER_OPEN,
-                "Open folder",
-                ButtonStyle::Plain,
-                Action::OpenFolder(key),
-            ),
-        ],
-        [
-            (
-                icon::LINK_SIMPLE,
-                "Copy URL",
-                ButtonStyle::Plain,
-                Action::CopyUrl(key),
-            ),
-            (icon::STOP_CIRCLE, stop_label, stop_style, Action::Kill(key)),
-        ],
+    let tiles = [
+        (
+            icon::ARROW_SQUARE_OUT,
+            "Open",
+            ButtonStyle::Prominent,
+            Action::Open(key),
+            "Open in browser   Enter",
+        ),
+        (
+            icon::FOLDER_OPEN,
+            "Folder",
+            ButtonStyle::Tonal,
+            Action::OpenFolder(key),
+            "Open folder   Ctrl+O",
+        ),
+        (
+            icon::LINK_SIMPLE,
+            "Copy URL",
+            ButtonStyle::Tonal,
+            Action::CopyUrl(key),
+            "Copy URL   Ctrl+C",
+        ),
+        (
+            icon::STOP,
+            stop_label,
+            stop_style,
+            Action::Kill(key),
+            "Stop   Ctrl+K",
+        ),
     ];
-    for (i, pair) in buttons.into_iter().enumerate() {
-        if i > 0 {
-            ui.add_space(BUTTON_GAP);
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = BUTTON_GAP;
-            for (glyph, label, style, action) in pair {
-                if widgets::button(ui, glyph, label, width, style, view).clicked() {
-                    view.actions.push(action);
-                }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = TILE_GAP;
+        for (glyph, label, style, action, tip) in tiles {
+            let response = widgets::action_tile(ui, glyph, label, width, style, view);
+            if response.on_hover_text(tip).clicked() {
+                view.actions.push(action);
             }
-        });
-    }
+        }
+    });
 }
 
-fn facts(ui: &mut Ui, entry: &PortEntry, view: &View<'_>) {
+/// Short facts as label-value lines.
+fn process_card(ui: &mut Ui, entry: &PortEntry, view: &View<'_>) {
     let now = format::unix_now();
-    let path = |p: &std::path::Path| display_path(p);
-    let mut rows: Vec<(&str, String, Face)> = Vec::new();
-    if let Some(project) = &entry.project {
-        rows.push(("Project", path(&project.root), Face::Ui));
-    }
+    let mut lines: Vec<(&str, String, Face)> = Vec::new();
     if entry.kind.tag().is_some() {
-        rows.push(("Kind", entry.kind.label().to_owned(), Face::Ui));
+        lines.push(("Kind", entry.kind.label().to_owned(), Face::Ui));
     }
-    rows.push((
+    lines.push(("Process", exe_stem(&entry.process_name), Face::Ui));
+    lines.push(("PID", entry.pid.to_string(), Face::Ui));
+    lines.push((
         "Listening on",
         format!(
             "{} · {}",
@@ -160,39 +197,126 @@ fn facts(ui: &mut Ui, entry: &PortEntry, view: &View<'_>) {
         Face::Ui,
     ));
     if let Some(secs) = entry.uptime_secs(now) {
-        rows.push(("Uptime", format::uptime(secs), Face::Mono));
+        lines.push(("Uptime", format::uptime(secs), Face::Ui));
     }
-    rows.push((
-        "Memory · CPU",
-        format!(
-            "{} · {:.1}%",
-            format::bytes(entry.memory_bytes),
-            entry.cpu_percent
-        ),
-        Face::Mono,
-    ));
-    if let Some(exe) = &entry.exe {
-        rows.push(("Executable", path(exe), Face::Ui));
+    lines.push(("Memory", format::bytes(entry.memory_bytes), Face::Ui));
+    lines.push(("CPU", format!("{:.1}%", entry.cpu_percent), Face::Ui));
+    if entry.needs_elevation {
+        lines.push(("Permissions", "Needs admin to stop".to_owned(), Face::Ui));
+    }
+    section_title(ui, "Process", view);
+    card(ui, view, |ui| {
+        let count = lines.len();
+        for (i, (label, value, face)) in lines.into_iter().enumerate() {
+            key_value(ui, label, value, face, view);
+            if i + 1 < count {
+                separator(ui, view);
+            }
+        }
+    });
+}
+
+/// Paths and the command line: label above a wrapping value.
+fn location_card(ui: &mut Ui, entry: &PortEntry, view: &View<'_>) {
+    let path = |p: &std::path::Path| display_path(p);
+    let mut lines: Vec<(&str, String, Face)> = Vec::new();
+    if let Some(project) = &entry.project {
+        lines.push(("Project", path(&project.root), Face::Ui));
     }
     if let Some(cwd) = &entry.cwd {
-        rows.push(("Working directory", path(cwd), Face::Ui));
+        lines.push(("Working directory", path(cwd), Face::Ui));
+    }
+    if let Some(exe) = &entry.exe {
+        lines.push(("Executable", path(exe), Face::Ui));
     }
     if !entry.cmdline.is_empty() {
-        rows.push(("Command line", entry.cmdline_string(), Face::Mono));
+        lines.push(("Command line", entry.cmdline_string(), Face::Mono));
     }
-    if entry.needs_elevation {
-        rows.push(("Permissions", "Needs admin to stop".to_owned(), Face::Ui));
+    if lines.is_empty() {
+        return;
     }
-    for (i, (label, value, face)) in rows.into_iter().enumerate() {
-        if i > 0 {
-            ui.add_space(14.0);
+    section_title(ui, "Location", view);
+    card(ui, view, |ui| {
+        let count = lines.len();
+        for (i, (label, value, face)) in lines.into_iter().enumerate() {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(label)
+                    .font(font(Face::Ui, type_size::SMALL))
+                    .color(view.c(|p| p.secondary)),
+            );
+            ui.add_space(3.0);
+            ui.add(
+                Label::new(
+                    RichText::new(value)
+                        .font(font(face, type_size::SECONDARY))
+                        .color(view.c(|p| p.text)),
+                )
+                .wrap(),
+            );
+            ui.add_space(10.0);
+            if i + 1 < count {
+                separator(ui, view);
+            }
         }
-        ui.label(
-            RichText::new(label)
-                .font(font(Face::Ui, type_size::SMALL))
-                .color(view.c(|p| p.faint)),
-        );
-        ui.add_space(3.0);
-        ui.add(Label::new(text(&value, face, view.c(|p| p.text))).wrap());
-    }
+    });
+}
+
+fn section_title(ui: &mut Ui, title: &str, view: &View<'_>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    widgets::text(
+        ui.painter(),
+        pos2(rect.left() + CARD_PAD, rect.top() + 8.0),
+        Align2::LEFT_CENTER,
+        title.to_uppercase(),
+        Face::UiSemibold,
+        type_size::SMALL - 1.0,
+        view.c(|p| p.secondary),
+    );
+}
+
+/// An inset grouped card.
+fn card(ui: &mut Ui, view: &View<'_>, add: impl FnOnce(&mut Ui)) {
+    Frame::NONE
+        .fill(view.c(|p| p.fill))
+        .corner_radius(12)
+        .inner_margin(Margin::symmetric(CARD_PAD as i8, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}
+
+fn key_value(ui: &mut Ui, label: &str, value: String, face: Face, view: &View<'_>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE_HEIGHT), Sense::hover());
+    let painter = ui.painter();
+    let y = rect.center().y;
+    let label = widgets::text(
+        painter,
+        pos2(rect.left(), y),
+        Align2::LEFT_CENTER,
+        label,
+        Face::Ui,
+        type_size::SECONDARY,
+        view.c(|p| p.secondary),
+    );
+    widgets::paint(
+        painter,
+        pos2(rect.right(), y),
+        Align2::RIGHT_CENTER,
+        widgets::truncated(
+            widgets::job(value, face, type_size::SECONDARY, view.c(|p| p.text)),
+            rect.right() - label.right() - 16.0,
+        ),
+    );
+}
+
+/// A hairline between lines of a card.
+fn separator(ui: &mut Ui, view: &View<'_>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0, view.c(|p| p.separator)),
+    );
 }

@@ -1,5 +1,11 @@
-//! Design tokens (colours, sizes) and font setup. Colours are defined here and
-//! nowhere else.
+//! Design tokens (colours, sizes, motion) and font setup. Colours are defined
+//! here and nowhere else.
+//!
+//! The palette follows the layered model of Apple's interfaces: a system
+//! material (Windows 11 Acrylic or Mica) behind everything, a translucent tint
+//! over it, neutral fills that are white or black at a low opacity, and three
+//! label levels (primary, secondary, tertiary) expressed as opacity rather than
+//! as separate greys, so they stay legible over the material.
 
 use std::sync::Arc;
 
@@ -9,7 +15,7 @@ use egui::{
     Shadow, Stroke, Visuals,
 };
 
-/// An opaque sRGB colour.
+/// An opaque sRGB colour (DWM border, tray glyph).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
     /// Red.
@@ -20,17 +26,54 @@ pub struct Rgb {
     pub b: u8,
 }
 
-const fn hex(v: u32) -> Rgb {
-    Rgb {
-        r: (v >> 16) as u8,
-        g: (v >> 8) as u8,
-        b: v as u8,
-    }
-}
-
 impl From<Rgb> for Color32 {
     fn from(c: Rgb) -> Self {
         Color32::from_rgb(c.r, c.g, c.b)
+    }
+}
+
+/// An sRGB colour with straight (unmultiplied) alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgba {
+    /// Red.
+    pub r: u8,
+    /// Green.
+    pub g: u8,
+    /// Blue.
+    pub b: u8,
+    /// Opacity.
+    pub a: u8,
+}
+
+/// `0xRRGGBB` at opacity `a`.
+const fn rgba(v: u32, a: u8) -> Rgba {
+    Rgba {
+        r: (v >> 16) as u8,
+        g: (v >> 8) as u8,
+        b: v as u8,
+        a,
+    }
+}
+
+/// `0xRRGGBB`, opaque.
+const fn solid(v: u32) -> Rgba {
+    rgba(v, 0xFF)
+}
+
+impl Rgba {
+    /// The colour without its alpha.
+    pub fn rgb(self) -> Rgb {
+        Rgb {
+            r: self.r,
+            g: self.g,
+            b: self.b,
+        }
+    }
+}
+
+impl From<Rgba> for Color32 {
+    fn from(c: Rgba) -> Self {
+        Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
     }
 }
 
@@ -39,149 +82,186 @@ impl From<Rgb> for Color32 {
 pub struct Palette {
     /// Dark or light.
     pub dark: bool,
-    /// Window background.
-    pub bg: Rgb,
-    /// Hover background and tag fill.
-    pub surface: Rgb,
-    /// Selected-row background.
-    pub selected: Rgb,
-    /// Hairlines and the window border.
-    pub border: Rgb,
-    /// Primary text.
-    pub text: Rgb,
-    /// Secondary text and icons.
-    pub muted: Rgb,
-    /// Tertiary text (uptime, paths, hints).
-    pub faint: Rgb,
-    /// The single accent: focus, selection bar, primary action.
-    pub accent: Rgb,
+    /// Tint over the system material, or the opaque background without one.
+    pub window: Rgba,
+    /// Opaque background for tooltips and other popups.
+    pub popup: Rgba,
+    /// Row hover.
+    pub hover: Rgba,
+    /// Selected row.
+    pub selected: Rgba,
+    /// Tiles, tonal buttons, cards, switch track.
+    pub fill: Rgba,
+    /// Hairlines.
+    pub separator: Rgba,
+    /// Window border drawn by DWM.
+    pub frame: Rgb,
+    /// Primary labels.
+    pub text: Rgba,
+    /// Secondary labels and icons.
+    pub secondary: Rgba,
+    /// Tertiary labels: placeholders, hints, uptime.
+    pub tertiary: Rgba,
+    /// The single accent: caret, switch, primary button.
+    pub accent: Rgba,
     /// Kill confirmation and errors only.
-    pub danger: Rgb,
-    /// Text on an accent fill.
-    pub on_accent: Rgb,
-    /// Text on a danger fill.
-    pub on_danger: Rgb,
+    pub danger: Rgba,
+    /// Label on an accent fill.
+    pub on_accent: Rgba,
+    /// Label on a danger fill.
+    pub on_danger: Rgba,
 }
 
-const ACCENT: Rgb = hex(0xE8912D);
-const DANGER: Rgb = hex(0xE5484D);
-const ON_ACCENT: Rgb = hex(0x141414);
-const ON_DANGER: Rgb = hex(0xFFFFFF);
+const ACCENT: Rgba = solid(0xE8912D);
 
-/// Dark theme.
-pub const DARK: Palette = Palette {
+/// Dark theme over a material.
+const DARK: Palette = Palette {
     dark: true,
-    bg: hex(0x141414),
-    surface: hex(0x1E1E1E),
-    selected: hex(0x262626),
-    border: hex(0x2A2A2A),
-    text: hex(0xEDEDED),
-    muted: hex(0x8A8A8A),
-    faint: hex(0x5C5C5C),
+    window: rgba(0x1C1C1E, 0xB8),
+    popup: solid(0x2C2C2E),
+    hover: rgba(0xFFFFFF, 0x0F),
+    selected: rgba(0xFFFFFF, 0x1C),
+    fill: rgba(0xFFFFFF, 0x14),
+    separator: rgba(0xFFFFFF, 0x17),
+    frame: Rgb {
+        r: 0x3A,
+        g: 0x3A,
+        b: 0x3C,
+    },
+    text: solid(0xF5F5F7),
+    secondary: rgba(0xEBEBF5, 0x9E),
+    tertiary: rgba(0xEBEBF5, 0x5C),
     accent: ACCENT,
-    danger: DANGER,
-    on_accent: ON_ACCENT,
-    on_danger: ON_DANGER,
+    danger: solid(0xFF453A),
+    on_accent: solid(0x1C1C1E),
+    on_danger: solid(0xFFFFFF),
 };
 
-/// Light theme.
-pub const LIGHT: Palette = Palette {
+/// Light theme over a material.
+const LIGHT: Palette = Palette {
     dark: false,
-    bg: hex(0xFAFAF9),
-    surface: hex(0xF0F0EE),
-    selected: hex(0xE8E8E5),
-    border: hex(0xE2E2DF),
-    text: hex(0x1A1A1A),
-    muted: hex(0x6B6B6B),
-    faint: hex(0x9C9C9C),
+    window: rgba(0xF5F5F7, 0xE6),
+    popup: solid(0xFFFFFF),
+    hover: rgba(0x000000, 0x0A),
+    selected: rgba(0x000000, 0x14),
+    fill: rgba(0x000000, 0x0D),
+    separator: rgba(0x000000, 0x14),
+    frame: Rgb {
+        r: 0xD1,
+        g: 0xD1,
+        b: 0xD6,
+    },
+    text: solid(0x1D1D1F),
+    secondary: rgba(0x3C3C43, 0xA6),
+    tertiary: rgba(0x3C3C43, 0x66),
     accent: ACCENT,
-    danger: DANGER,
-    on_accent: ON_ACCENT,
-    on_danger: ON_DANGER,
+    danger: solid(0xFF3B30),
+    on_accent: solid(0x1D1D1F),
+    on_danger: solid(0xFFFFFF),
 };
 
 impl Palette {
-    /// The palette for the given system setting.
-    pub fn for_light_mode(light: bool) -> Self {
-        if light {
-            LIGHT
-        } else {
-            DARK
+    /// The palette for the system theme. Without a material behind the window
+    /// the tint becomes opaque.
+    pub fn new(light: bool, material: bool) -> Self {
+        let mut palette = if light { LIGHT } else { DARK };
+        if !material {
+            palette.window.a = 0xFF;
         }
+        palette
+    }
+
+    /// Whether the window tint lets a material show through.
+    pub fn translucent(&self) -> bool {
+        self.window.a < 0xFF
     }
 }
 
 /// Layout metrics in logical pixels.
 pub mod metrics {
     /// Search bar height.
-    pub const SEARCH_HEIGHT: f32 = 52.0;
+    pub const SEARCH_HEIGHT: f32 = 58.0;
     /// Footer height.
-    pub const FOOTER_HEIGHT: f32 = 34.0;
-    /// List row height.
-    pub const ROW_HEIGHT: f32 = 48.0;
-    /// Group header height.
-    pub const GROUP_HEIGHT: f32 = 34.0;
-    /// Column header height (full screen only).
-    pub const TABLE_HEADER: f32 = 32.0;
-    /// Horizontal padding inside rows, header and footer.
+    pub const FOOTER_HEIGHT: f32 = 40.0;
+    /// Row height in the compact panel (two lines).
+    pub const ROW_HEIGHT: f32 = 56.0;
+    /// Row height in the full-screen table.
+    pub const TABLE_ROW_HEIGHT: f32 = 46.0;
+    /// Column header height (full screen).
+    pub const TABLE_HEADER: f32 = 34.0;
+    /// Horizontal padding of the panel content.
     pub const PAD_X: f32 = 16.0;
-    /// Width of the selection bar on the left edge of a row.
-    pub const ACCENT_BAR: f32 = 3.0;
-    /// Icon size.
-    pub const ICON: f32 = 18.0;
-    /// Hit box of an icon button.
-    pub const ICON_BUTTON: f32 = 34.0;
-    /// Height of a labelled button in the detail pane.
-    pub const BUTTON_HEIGHT: f32 = 34.0;
-    /// Width of the detail pane (full screen only).
-    pub const DETAIL_WIDTH: f32 = 360.0;
+    /// Gap between a row's selection pill and the window edge.
+    pub const INSET: f32 = 8.0;
+    /// Corner radius of rows, buttons and tiles.
+    pub const RADIUS: u8 = 10;
+    /// Kind tile in compact rows.
+    pub const TILE: f32 = 36.0;
+    /// Kind tile in the table.
+    pub const TILE_SMALL: f32 = 28.0;
+    /// Diameter of a circular icon button.
+    pub const ICON_BUTTON: f32 = 30.0;
+    /// Width of the detail pane (full screen).
+    pub const DETAIL_WIDTH: f32 = 380.0;
     /// Initial size of the compact panel.
-    pub const WINDOW_SIZE: [f32; 2] = [580.0, 720.0];
+    pub const WINDOW_SIZE: [f32; 2] = [600.0, 720.0];
     /// Smallest size the compact panel can be resized to.
     pub const MIN_SIZE: [f32; 2] = [460.0, 360.0];
 }
 
 /// Font sizes in logical pixels.
 pub mod type_size {
-    /// Heading in the detail pane.
-    pub const TITLE: f32 = 22.0;
-    /// Port numbers.
-    pub const PORT: f32 = 17.0;
-    /// Primary text and the search field.
+    /// Port in the detail pane.
+    pub const DISPLAY: f32 = 30.0;
+    /// Titles in the detail pane and the empty state.
+    pub const TITLE: f32 = 17.0;
+    /// The search field.
+    pub const SEARCH: f32 = 19.0;
+    /// Row titles and ports.
     pub const PRIMARY: f32 = 15.0;
-    /// Secondary text.
+    /// Subtitles and values.
     pub const SECONDARY: f32 = 13.0;
-    /// Footer, column headers and kind tags.
+    /// Footer, column headers, captions.
     pub const SMALL: f32 = 12.0;
 }
 
-/// Durations of the only animations the UI has.
+/// Motion: spring responses (seconds to reach the target, critically damped)
+/// and the few fixed durations left.
 pub mod motion {
+    /// The selection pill gliding between rows.
+    pub const SELECT: f32 = 0.30;
+    /// Hover fills and revealed actions.
+    pub const HOVER: f32 = 0.16;
+    /// Switch knob.
+    pub const SWITCH: f32 = 0.24;
+    /// The panel content appearing.
+    pub const APPEAR: f32 = 0.22;
     /// Row fade-out after a kill.
     pub const FADE: f32 = 0.150;
     /// Row collapse after the fade.
     pub const COLLAPSE: f32 = 0.120;
     /// Refresh indicator pulse.
-    pub const PULSE: f32 = 0.150;
+    pub const PULSE: f32 = 0.40;
     /// How long the `Kill tree?` confirmation stays armed.
     pub const CONFIRM_SECS: f32 = 3.0;
 }
 
 const UI_SEMIBOLD: &str = "ui-semibold";
-const MONO_SEMIBOLD: &str = "mono-semibold";
+const DISPLAY: &str = "display";
 const ICONS: &str = "phosphor";
 
-/// A font face used by the UI. There are two weights: regular and semibold.
-#[derive(Debug, Clone, Copy)]
+/// A font face. Text comes in two weights (regular, semibold) plus `Display`,
+/// the semibold cut at a large optical size for big numbers; numbers in one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
     /// UI text, regular.
     Ui,
     /// UI text, semibold.
     UiSemibold,
+    /// Large headings: semibold, display optical size.
+    Display,
     /// Numbers, regular.
     Mono,
-    /// Numbers, semibold.
-    MonoSemibold,
     /// Phosphor icons.
     Icon,
 }
@@ -191,11 +271,25 @@ pub fn font(face: Face, size: f32) -> FontId {
     let family = match face {
         Face::Ui => FontFamily::Proportional,
         Face::UiSemibold => FontFamily::Name(UI_SEMIBOLD.into()),
+        Face::Display => FontFamily::Name(DISPLAY.into()),
         Face::Mono => FontFamily::Monospace,
-        Face::MonoSemibold => FontFamily::Name(MONO_SEMIBOLD.into()),
         Face::Icon => FontFamily::Name(ICONS.into()),
     };
     FontId::new(size, family)
+}
+
+/// Letter spacing for text of `size`, in points: large text is tightened,
+/// small text opened up, body text left alone.
+pub fn tracking(size: f32) -> f32 {
+    if size >= 24.0 {
+        -0.02 * size
+    } else if size >= 16.0 {
+        -0.01 * size
+    } else if size <= 12.0 {
+        0.012 * size
+    } else {
+        0.0
+    }
 }
 
 /// Inter (SIL OFL 1.1), bundled as the UI text fallback.
@@ -203,9 +297,10 @@ static INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 /// JetBrains Mono (SIL OFL 1.1), bundled as the numbers fallback.
 static JETBRAINS_MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Variable.ttf");
 
-fn weighted(bytes: Blob, weight: f32) -> FontData {
+/// A face from a variable font: weight, and optical size where the font has one.
+fn variable(bytes: Blob, weight: f32, optical_size: f32) -> FontData {
     FontData::from_blob(bytes, 0).tweak(FontTweak {
-        coords: VariationCoords::new([(*b"wght", weight)]),
+        coords: VariationCoords::new([(*b"wght", weight), (*b"opsz", optical_size)]),
         ..Default::default()
     })
 }
@@ -216,24 +311,31 @@ fn system_font(file: &str) -> Option<Blob> {
     Some(Arc::new(bytes))
 }
 
-/// A regular and a semibold face: from a system variable font, else its two
-/// static files (when given), else the bundled variable font.
-fn font_pair(
-    variable: &str,
+/// Regular, semibold and display faces: from a system variable font, else its
+/// two static files (when given), else the bundled variable font.
+fn font_set(
+    variable_file: &str,
     statics: Option<[&str; 2]>,
     bundled: &'static [u8],
-) -> (FontData, FontData) {
-    if let Some(var) = system_font(variable) {
-        return (weighted(var.clone(), 400.0), weighted(var, 600.0));
+) -> [FontData; 3] {
+    let from_variable = |blob: Blob| {
+        [
+            variable(blob.clone(), 400.0, 14.0),
+            variable(blob.clone(), 600.0, 14.0),
+            variable(blob, 600.0, 32.0),
+        ]
+    };
+    if let Some(blob) = system_font(variable_file) {
+        return from_variable(blob);
     }
     if let Some([Some(regular), Some(semibold)]) = statics.map(|files| files.map(system_font)) {
-        return (
+        return [
             FontData::from_blob(regular, 0),
+            FontData::from_blob(semibold.clone(), 0),
             FontData::from_blob(semibold, 0),
-        );
+        ];
     }
-    let bundled: Blob = Arc::new(bundled);
-    (weighted(bundled.clone(), 400.0), weighted(bundled, 600.0))
+    from_variable(Arc::new(bundled))
 }
 
 /// Installs the UI fonts: Segoe UI Variable for text and Cascadia Mono for
@@ -248,9 +350,9 @@ pub fn install_fonts(ctx: &Context) {
     let text_fallbacks = builtin(&fonts, FontFamily::Proportional);
     let mono_fallbacks = builtin(&fonts, FontFamily::Monospace);
 
-    let (ui_regular, ui_semibold) =
-        font_pair("SegUIVar.ttf", Some(["segoeui.ttf", "seguisb.ttf"]), INTER);
-    let (mono_regular, mono_semibold) = font_pair("CascadiaMono.ttf", None, JETBRAINS_MONO);
+    let [ui_regular, ui_semibold, display] =
+        font_set("SegUIVar.ttf", Some(["segoeui.ttf", "seguisb.ttf"]), INTER);
+    let [mono_regular, _, _] = font_set("CascadiaMono.ttf", None, JETBRAINS_MONO);
 
     let faces = [
         (
@@ -266,15 +368,15 @@ pub fn install_fonts(ctx: &Context) {
             &text_fallbacks,
         ),
         (
+            FontFamily::Name(DISPLAY.into()),
+            DISPLAY,
+            display,
+            &text_fallbacks,
+        ),
+        (
             FontFamily::Monospace,
             "mono-regular",
             mono_regular,
-            &mono_fallbacks,
-        ),
-        (
-            FontFamily::Name(MONO_SEMIBOLD.into()),
-            MONO_SEMIBOLD,
-            mono_semibold,
             &mono_fallbacks,
         ),
     ];
@@ -289,29 +391,34 @@ pub fn install_fonts(ctx: &Context) {
 
 /// Applies `palette` to egui's built-in widgets (text edit, tooltips, scroll bars).
 pub fn apply(ctx: &Context, palette: &Palette) {
-    let c = |rgb: Rgb| Color32::from(rgb);
+    let c = Color32::from;
     let mut v = if palette.dark {
         Visuals::dark()
     } else {
         Visuals::light()
     };
     v.override_text_color = Some(c(palette.text));
-    v.weak_text_color = Some(c(palette.faint));
-    v.panel_fill = c(palette.bg);
-    v.window_fill = c(palette.bg);
-    v.window_stroke = Stroke::new(1.0, c(palette.border));
-    v.window_shadow = Shadow::NONE;
-    v.popup_shadow = Shadow::NONE;
-    v.window_corner_radius = CornerRadius::same(4);
-    v.menu_corner_radius = CornerRadius::same(4);
-    v.extreme_bg_color = c(palette.bg);
-    v.text_edit_bg_color = Some(c(palette.bg));
-    v.faint_bg_color = c(palette.surface);
-    v.hyperlink_color = c(palette.text);
+    v.weak_text_color = Some(c(palette.tertiary));
+    v.panel_fill = Color32::TRANSPARENT;
+    v.window_fill = c(palette.popup);
+    v.window_stroke = Stroke::new(1.0, Color32::from(palette.frame));
+    v.window_shadow = Shadow {
+        offset: [0, 4],
+        blur: 16,
+        spread: 0,
+        color: Color32::from_black_alpha(if palette.dark { 90 } else { 30 }),
+    };
+    v.popup_shadow = v.window_shadow;
+    v.window_corner_radius = CornerRadius::same(8);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.extreme_bg_color = Color32::TRANSPARENT;
+    v.text_edit_bg_color = Some(Color32::TRANSPARENT);
+    v.faint_bg_color = c(palette.fill);
+    v.hyperlink_color = c(palette.accent);
     v.error_fg_color = c(palette.danger);
-    v.selection.bg_fill = c(palette.accent).gamma_multiply(0.35);
+    v.selection.bg_fill = Color32::from(palette.accent).gamma_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0, c(palette.text));
-    v.text_cursor.stroke = Stroke::new(1.5, c(palette.accent));
+    v.text_cursor.stroke = Stroke::new(2.0, c(palette.accent));
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -319,34 +426,35 @@ pub fn apply(ctx: &Context, palette: &Palette) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.bg_stroke = Stroke::new(1.0, c(palette.border));
-        w.corner_radius = CornerRadius::same(4);
+        w.bg_stroke = Stroke::NONE;
+        w.corner_radius = CornerRadius::same(metrics::RADIUS);
         w.expansion = 0.0;
     }
-    v.widgets.inactive.bg_fill = c(palette.surface);
-    v.widgets.inactive.weak_bg_fill = c(palette.surface);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c(palette.separator));
+    v.widgets.inactive.bg_fill = c(palette.fill);
+    v.widgets.inactive.weak_bg_fill = c(palette.fill);
     v.widgets.hovered.bg_fill = c(palette.selected);
     v.widgets.hovered.weak_bg_fill = c(palette.selected);
     v.widgets.active.bg_fill = c(palette.selected);
     v.widgets.active.weak_bg_fill = c(palette.selected);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, c(palette.border));
-    v.widgets.active.bg_stroke = Stroke::new(1.0, c(palette.accent));
     ctx.set_visuals(v);
     ctx.all_styles_mut(|style| {
-        style.animation_time = motion::FADE;
+        style.animation_time = motion::HOVER;
         style.spacing.item_spacing = egui::vec2(0.0, 0.0);
-        style.spacing.tooltip_width = 240.0;
+        style.spacing.tooltip_width = 280.0;
+        style.spacing.window_margin = egui::Margin::symmetric(10, 6);
         style.spacing.scroll.bar_width = 6.0;
         style.spacing.scroll.floating = true;
         style
             .text_styles
-            .insert(egui::TextStyle::Body, font(Face::Ui, type_size::PRIMARY));
+            .insert(egui::TextStyle::Body, font(Face::Ui, type_size::SECONDARY));
         style
             .text_styles
-            .insert(egui::TextStyle::Small, font(Face::Ui, type_size::SECONDARY));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, font(Face::Ui, type_size::PRIMARY));
+            .insert(egui::TextStyle::Small, font(Face::Ui, type_size::SMALL));
+        style.text_styles.insert(
+            egui::TextStyle::Button,
+            font(Face::Ui, type_size::SECONDARY),
+        );
     });
 }
 
@@ -364,5 +472,20 @@ mod tests {
                 "missing wght 400..600: {axes:?}"
             );
         }
+    }
+
+    #[test]
+    fn tracking_tightens_large_text_and_opens_small_text() {
+        assert!(tracking(30.0) < tracking(17.0));
+        assert!(tracking(17.0) < 0.0);
+        assert_eq!(tracking(14.0), 0.0);
+        assert!(tracking(11.0) > 0.0);
+    }
+
+    #[test]
+    fn without_a_material_the_window_is_opaque() {
+        assert!(Palette::new(false, true).translucent());
+        assert!(!Palette::new(false, false).translucent());
+        assert!(!Palette::new(true, false).translucent());
     }
 }

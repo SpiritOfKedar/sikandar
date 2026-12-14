@@ -1,5 +1,9 @@
-//! The panel: search bar, grouped list, footer and, in full screen, the detail
-//! pane for the selected port.
+//! The panel: search bar, list, footer and, in full screen, the detail pane for
+//! the selected port.
+//!
+//! Everything sits on one tinted layer over the system material. Bars do not
+//! draw permanent dividers: a hairline appears under the search bar (and above
+//! the footer) only while content scrolls beneath it.
 
 mod detail;
 mod empty;
@@ -12,13 +16,13 @@ mod widgets;
 use std::time::Instant;
 
 use egui::{
-    CentralPanel, Color32, CursorIcon, Event, Frame, Key, Modifiers, Panel, ResizeDirection, Sense,
-    Stroke, StrokeKind, Ui,
+    CentralPanel, Color32, Context, CursorIcon, Event, Frame, Id, Key, Modifiers, Panel,
+    ResizeDirection, Sense, Stroke, StrokeKind, Ui,
 };
 use sikandar_core::EntryKey;
 
 use crate::state::State;
-use crate::theme::{metrics, Palette};
+use crate::theme::{metrics, motion, Palette, Rgba};
 
 /// Something the user asked for, executed by the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +55,8 @@ pub struct PanelInput<'a> {
     pub draw_border: bool,
     /// Full-screen layout: table columns and the detail pane.
     pub expanded: bool,
+    /// Animate (false when Windows animations are off).
+    pub motion: bool,
     /// Give the search field keyboard focus this frame.
     pub focus_search: bool,
     /// 1.0 right after a refresh, decaying to 0.0.
@@ -64,12 +70,56 @@ pub(crate) struct View<'a> {
     pub palette: &'a Palette,
     pub now: Instant,
     pub expanded: bool,
+    pub motion: bool,
     pub actions: Vec<Action>,
 }
 
 impl View<'_> {
-    pub fn c(&self, pick: impl Fn(&Palette) -> crate::theme::Rgb) -> Color32 {
+    /// A palette colour.
+    pub fn c(&self, pick: impl Fn(&Palette) -> Rgba) -> Color32 {
         pick(self.palette).into()
+    }
+
+    /// Springs the value under `id` towards `target`; see [`crate::motion`].
+    pub fn spring(&self, ctx: &Context, id: Id, target: f32, response: f32) -> f32 {
+        crate::motion::animate(ctx, id, target, response, self.motion)
+    }
+}
+
+/// Scroll position of the list, published for the bars above and below it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ScrollEdges {
+    /// Content is scrolled up under the search bar.
+    pub under_top: bool,
+    /// More content below, under the footer.
+    pub under_bottom: bool,
+}
+
+fn edges_id() -> Id {
+    Id::NULL.with("scroll-edges")
+}
+
+fn appear_id() -> Id {
+    Id::NULL.with("appear")
+}
+
+/// Starts the content's entrance: called when the panel shows or changes mode.
+pub fn begin_appear(ctx: &Context) {
+    crate::motion::reset(ctx, appear_id(), 0.0);
+}
+
+/// A bar's edge hairline, faded in only while content scrolls beneath it.
+fn edge_line(ui: &Ui, y: f32, visible: bool, salt: &str, view: &View<'_>) {
+    let t = view.spring(
+        ui.ctx(),
+        Id::NULL.with(("edge", salt)),
+        f32::from(u8::from(visible)),
+        motion::HOVER,
+    );
+    if t > 0.01 {
+        let color = view.c(|p| p.separator).gamma_multiply(t);
+        ui.painter()
+            .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, color));
     }
 }
 
@@ -80,6 +130,7 @@ pub fn show(ui: &mut Ui, input: PanelInput<'_>) -> Vec<Action> {
         palette,
         draw_border,
         expanded,
+        motion: animate,
         focus_search,
         pulse,
         now,
@@ -88,49 +139,71 @@ pub fn show(ui: &mut Ui, input: PanelInput<'_>) -> Vec<Action> {
         palette,
         now,
         expanded,
+        motion: animate,
         actions: Vec::new(),
     };
     let scroll_to_selection = handle_keys(ui, state, &mut view);
-    let bg = view.c(|p| p.bg);
-    let border = view.c(|p| p.border);
+    let window = ui.ctx().content_rect();
+    // The tint over the system material (or the opaque background without one).
+    ui.painter().rect_filled(window, 0, view.c(|p| p.window));
+    // Content fades in on show; the material and tint are there at once.
+    let appear = view.spring(ui.ctx(), appear_id(), 1.0, motion::APPEAR);
+    let edges: ScrollEdges = ui
+        .ctx()
+        .data(|d| d.get_temp(edges_id()))
+        .unwrap_or_default();
 
     Panel::top("search")
         .exact_size(metrics::SEARCH_HEIGHT)
-        .frame(Frame::NONE.fill(bg))
+        .frame(Frame::NONE)
         .show_separator_line(false)
         .resizable(false)
-        .show(ui, |ui| search::show(ui, state, &mut view, focus_search));
+        .show(ui, |ui| {
+            ui.multiply_opacity(appear);
+            search::show(ui, state, &mut view, focus_search);
+            let bottom = ui.max_rect().bottom();
+            edge_line(ui, bottom, edges.under_top || expanded, "top", &view);
+        });
     Panel::bottom("footer")
         .exact_size(metrics::FOOTER_HEIGHT)
-        .frame(Frame::NONE.fill(bg))
+        .frame(Frame::NONE)
         .show_separator_line(false)
         .resizable(false)
-        .show(ui, |ui| footer::show(ui, state, &mut view, pulse));
+        .show(ui, |ui| {
+            ui.multiply_opacity(appear);
+            let top = ui.max_rect().top();
+            edge_line(ui, top, edges.under_bottom || expanded, "bottom", &view);
+            footer::show(ui, state, &mut view, pulse);
+        });
     if expanded {
         Panel::right("detail")
             .exact_size(metrics::DETAIL_WIDTH)
-            .frame(Frame::NONE.fill(bg))
+            .frame(Frame::NONE)
             .show_separator_line(false)
             .resizable(false)
-            .show(ui, |ui| detail::show(ui, state, &mut view));
+            .show(ui, |ui| {
+                ui.multiply_opacity(appear);
+                detail::show(ui, state, &mut view);
+            });
     }
-    CentralPanel::no_frame()
-        .frame(Frame::NONE.fill(bg))
-        .show(ui, |ui| {
-            let top = ui.max_rect().top();
-            ui.painter()
-                .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, border));
-            if state.groups().is_empty() {
-                empty::show(ui, state, &mut view);
-            } else {
-                list::show(ui, state, &mut view, scroll_to_selection);
-            }
-        });
+    let mut new_edges = ScrollEdges::default();
+    CentralPanel::no_frame().frame(Frame::NONE).show(ui, |ui| {
+        ui.multiply_opacity(appear);
+        if state.groups().is_empty() {
+            empty::show(ui, state, &mut view);
+        } else {
+            new_edges = list::show(ui, state, &mut view, scroll_to_selection);
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(edges_id(), new_edges));
 
-    let window = ui.ctx().content_rect();
     if draw_border {
-        ui.painter()
-            .rect_stroke(window, 0, Stroke::new(1.0, border), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            window,
+            0,
+            Stroke::new(1.0, Color32::from(palette.frame)),
+            StrokeKind::Inside,
+        );
     }
     if !expanded {
         resize_handles(ui, window);

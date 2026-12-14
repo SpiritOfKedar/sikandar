@@ -11,8 +11,9 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HWND, POINT, RECT,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-    DWMWCP_ROUND,
+    DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_DONOTROUND, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -24,8 +25,9 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, SetForegroundWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_SHOWNORMAL,
+    GetCursorPos, GetWindowRect, SetForegroundWindow, SetWindowPos, SystemParametersInfoW,
+    SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 use crate::theme::Rgb;
@@ -59,6 +61,34 @@ impl Window {
     pub fn apply_chrome(self, border: Rgb) -> bool {
         self.set_rounded(true);
         self.set_border_color(border)
+    }
+
+    /// Puts a Windows 11 system material behind the window: Acrylic for the
+    /// floating panel, Mica when it fills the screen. `dark` picks the dark
+    /// variant. Returns false where unsupported (Windows 10), in which case the
+    /// UI paints an opaque background.
+    pub fn set_backdrop(self, backdrop: Backdrop, dark: bool) -> bool {
+        let dark = i32::from(dark);
+        let kind = match backdrop {
+            Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
+            Backdrop::Mica => DWMSBT_MAINWINDOW,
+        };
+        // SAFETY: valid HWND and pointers to correctly sized attribute values.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.0,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                std::ptr::from_ref(&dark).cast(),
+                size_of_u32(&dark),
+            );
+            DwmSetWindowAttribute(
+                self.0,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                std::ptr::from_ref(&kind).cast(),
+                size_of_u32(&kind),
+            )
+        }
+        .is_ok()
     }
 
     /// Rounded corners for the floating panel, square ones when it fills the screen.
@@ -199,6 +229,31 @@ impl Window {
         };
         dpi_x as f32 / 96.0
     }
+}
+
+/// A Windows 11 system material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Blurred desktop, for transient surfaces such as the tray panel.
+    Acrylic,
+    /// Wallpaper-tinted, for long-lived windows such as full screen.
+    Mica,
+}
+
+/// Whether Windows animations are on (Settings, Accessibility, Visual effects).
+/// When off, the panel jumps instead of animating.
+pub fn animations_enabled() -> bool {
+    let mut enabled: i32 = 1;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the pointer.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(std::ptr::from_mut(&mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_err() || enabled != 0
 }
 
 /// A rectangle in physical screen pixels.

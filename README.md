@@ -48,7 +48,7 @@ panel. The compact panel sits above the tray, can be resized from its top and
 left edges, and hides when it loses focus.
 
 **Full screen** (F11 or the corner button) fills the monitor's work area with
-a table — port, kind, name, process, PID, address, memory, CPU, uptime — and a
+a table — port, name, kind, process, PID, address, memory, CPU, uptime — and a
 detail pane for the selected port with its command line, paths and actions.
 It stays open when another window takes focus; the hotkey brings it back.
 
@@ -83,6 +83,13 @@ starting with Windows (`HKCU\…\Run`).
 The panel polls every 2s while visible and every 10s while hidden, on a
 background thread. It follows the Windows app theme, re-read each time it opens.
 
+On Windows 11 the panel sits on the system Acrylic material (Mica in full
+screen) and falls back to an opaque background elsewhere. Selection, hover,
+the switch and the panel's entrance move on critically damped springs, which
+start from wherever the motion currently is, so a new target mid-flight
+redirects it smoothly (`crates/app/src/motion.rs`). With *Animation effects*
+turned off in Windows settings, everything jumps instead.
+
 ## How it works
 
 - **Sockets** — `netstat2` (IP Helper API). IPv4 and IPv6 sockets of the same
@@ -109,7 +116,8 @@ same code the tray uses at runtime; regenerate them with:
 cargo test -p sikandar-app -- --ignored write_icon_assets
 ```
 
-UI text uses Segoe UI Variable and numbers use Cascadia Mono, both loaded from
+UI text and numbers use Segoe UI Variable and command lines use Cascadia Mono,
+both loaded from
 `C:\Windows\Fonts`. When they are missing, the bundled
 [Inter](https://github.com/rsms/inter) 4.1 and
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 2.304 variable

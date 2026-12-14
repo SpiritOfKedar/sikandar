@@ -25,16 +25,11 @@ pub enum KillStep {
 /// Rows sharing a project (or none).
 #[derive(Debug)]
 pub struct Group<'a> {
-    /// Project name, or `Other`.
-    pub title: &'a str,
     /// Project root, if any.
     pub root: Option<&'a Path>,
     /// Rows in port order.
     pub rows: Vec<&'a PortEntry>,
 }
-
-/// Title of the group for entries without a project.
-pub const OTHER: &str = "Other";
 
 /// All mutable state of the panel.
 #[derive(Debug, Default)]
@@ -159,7 +154,7 @@ impl State {
         self.ensure_selection();
     }
 
-    /// Groups of visible rows, in display order: projects by name, then `Other`.
+    /// Groups of visible rows, in display order: projects by name, then rows without a project.
     pub fn groups(&self) -> Vec<Group<'_>> {
         let mut rows = self.visible_rows();
         rows.sort_by(|a, b| {
@@ -174,7 +169,6 @@ impl State {
             match groups.last_mut() {
                 Some(g) if g.root == root => g.rows.push(entry),
                 _ => groups.push(Group {
-                    title: entry.project.as_ref().map_or(OTHER, |p| p.name.as_str()),
                     root,
                     rows: vec![entry],
                 }),
@@ -384,8 +378,11 @@ mod tests {
     fn groups_are_sorted_by_project_with_other_last() {
         let state = sample();
         let groups = state.groups();
-        let titles: Vec<&str> = groups.iter().map(|g| g.title).collect();
-        assert_eq!(titles, vec!["billing", "roomies-web", OTHER]);
+        let names: Vec<Option<&str>> = groups
+            .iter()
+            .map(|g| g.rows[0].project.as_ref().map(|p| p.name.as_str()))
+            .collect();
+        assert_eq!(names, vec![Some("billing"), Some("roomies-web"), None]);
         let ports: Vec<u16> = groups[1].rows.iter().map(|e| e.port).collect();
         assert_eq!(ports, vec![3000, 5173]);
     }

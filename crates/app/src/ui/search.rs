@@ -1,76 +1,87 @@
-//! The search bar: field, clear button and the full-screen toggle.
+//! The search bar: a large field in the manner of Spotlight, a clear button
+//! inside it, and the full-screen toggle.
 
-use egui::{pos2, vec2, Align2, Frame, Margin, Rect, TextEdit, Ui};
+use egui::{pos2, vec2, Align2, Frame, Id, Margin, Rect, Sense, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 
 use super::{widgets, Action, View};
 use crate::state::State;
-use crate::theme::{font, metrics, type_size, Face};
+use crate::theme::{font, metrics, motion, type_size, Face};
 
-const PLACEHOLDER: &str = "Search ports, projects, kinds…";
+const PLACEHOLDER: &str = "Search ports and projects";
 const PLACEHOLDER_EXPANDED: &str =
-    "Search ports, projects, kinds…   try  kind:vite   p:web   3000-3999   -java   is:admin";
+    "Search ports and projects     kind:vite   p:web   3000-3999   -java   is:admin";
 
 /// Draws the search bar and pushes edits into `state`.
 pub(super) fn show(ui: &mut Ui, state: &mut State, view: &mut View<'_>, focus: bool) {
     let bar = ui.max_rect();
     let painter = ui.painter().clone();
     let y = bar.center().y;
-    let left = bar.left() + metrics::PAD_X;
-    painter.text(
-        pos2(left + metrics::ICON / 2.0, y),
-        Align2::CENTER_CENTER,
+    let left = bar.left() + metrics::PAD_X + 4.0;
+    widgets::glyph(
+        &painter,
+        pos2(left + 10.0, y),
         icon::MAGNIFYING_GLASS,
-        font(Face::Icon, metrics::ICON),
-        view.c(|p| p.faint),
+        20.0,
+        view.c(|p| p.secondary),
     );
 
-    // Buttons from the right: full-screen toggle, then clear (when there is text).
-    let button = |slot: f32| {
-        Rect::from_center_size(
-            pos2(
-                bar.right() - metrics::PAD_X + 6.0 - metrics::ICON_BUTTON * (slot + 0.5),
-                y,
-            ),
-            vec2(metrics::ICON_BUTTON, metrics::ICON_BUTTON),
-        )
-    };
+    // Full-screen toggle on the trailing edge.
     let (expand_glyph, expand_tip) = if view.expanded {
-        (icon::CORNERS_IN, "Exit full screen   F11")
+        (icon::ARROWS_IN_SIMPLE, "Exit full screen   F11")
     } else {
-        (icon::CORNERS_OUT, "Full screen   F11")
+        (icon::ARROWS_OUT_SIMPLE, "Full screen   F11")
     };
-    let expand_id = ui.scope_id().with("expand");
+    let expand_center = pos2(bar.right() - metrics::PAD_X - metrics::ICON_BUTTON / 2.0, y);
     if widgets::icon_button(
         ui,
         &painter,
-        button(0.0),
+        expand_center,
         expand_glyph,
         expand_tip,
-        expand_id,
+        Id::NULL.with("expand"),
+        1.0,
         view,
     )
     .clicked()
     {
         view.actions.push(Action::ToggleExpanded);
     }
-    let mut field_right = button(0.0).left() - 4.0;
-    if !state.filter().is_empty() {
-        let clear_id = ui.scope_id().with("clear");
-        if widgets::icon_button(
-            ui,
-            &painter,
-            button(1.0),
-            icon::X,
-            "Clear   Esc",
-            clear_id,
-            view,
-        )
-        .clicked()
-        {
+
+    // Clear: a plain glyph that fades in with the first character.
+    let has_text = !state.filter().is_empty();
+    let clear_shown = view.spring(
+        ui.ctx(),
+        Id::NULL.with("clear-shown"),
+        f32::from(u8::from(has_text)),
+        motion::HOVER,
+    );
+    let clear_center = pos2(expand_center.x - metrics::ICON_BUTTON / 2.0 - 22.0, y);
+    let field_right = clear_center.x - 16.0;
+    if clear_shown > 0.01 {
+        let hit = Rect::from_center_size(clear_center, vec2(28.0, 28.0));
+        let sense = if has_text {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui.interact(hit, Id::NULL.with("clear"), sense);
+        let color = if response.hovered() {
+            view.c(|p| p.secondary)
+        } else {
+            view.c(|p| p.tertiary)
+        };
+        let size = 17.0 + 2.0 * clear_shown;
+        painter.text(
+            clear_center,
+            Align2::CENTER_CENTER,
+            icon::X_CIRCLE,
+            font(Face::Icon, size),
+            color.gamma_multiply(clear_shown),
+        );
+        if response.on_hover_text("Clear   Esc").clicked() {
             state.set_filter(String::new());
         }
-        field_right = button(1.0).left() - 4.0;
     }
 
     let placeholder = if view.expanded {
@@ -80,19 +91,16 @@ pub(super) fn show(ui: &mut Ui, state: &mut State, view: &mut View<'_>, focus: b
     };
     let mut text = state.filter().to_owned();
     let edit = TextEdit::singleline(&mut text)
-        .hint_text(egui::RichText::new(placeholder).color(view.c(|p| p.faint)))
-        .font(font(Face::Ui, type_size::PRIMARY))
+        .hint_text(egui::RichText::new(placeholder).color(view.c(|p| p.tertiary)))
+        .font(font(Face::Ui, type_size::SEARCH))
         .text_color(view.c(|p| p.text))
         .frame(Frame::NONE)
         .margin(Margin::ZERO)
         .desired_width(f32::INFINITY);
     // A text-high strip centred in the bar, so the text and the placeholder sit
     // on the same line whether or not the field has focus.
-    let half = (type_size::PRIMARY * 1.6 / 2.0).round();
-    let field = Rect::from_min_max(
-        pos2(left + metrics::ICON + 12.0, y - half),
-        pos2(field_right, y + half),
-    );
+    let half = (type_size::SEARCH * 1.4 / 2.0).round();
+    let field = Rect::from_min_max(pos2(left + 32.0, y - half), pos2(field_right, y + half));
     let response = ui.put(field, edit);
     if focus || !response.has_focus() {
         response.request_focus();

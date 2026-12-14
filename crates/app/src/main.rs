@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod hotkey;
+mod motion;
 mod platform;
 mod query;
 mod state;
@@ -19,9 +20,9 @@ use anyhow::{anyhow, Result};
 use eframe::egui;
 use sikandar_core::EntryKey;
 
-use platform::{PhysicalRect, Window};
+use platform::{Backdrop, PhysicalRect, Window};
 use state::{KillStep, State};
-use theme::{metrics, motion, Palette};
+use theme::{metrics, Palette};
 use ui::Action;
 use worker::{Command, Update, Worker};
 
@@ -66,17 +67,18 @@ struct App {
     compact_rect: Option<PhysicalRect>,
     /// Whether the window has keyboard focus.
     focused: bool,
+    /// Whether Windows animations are on.
+    motion: bool,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, show_on_start: bool) -> Result<Self> {
         let ctx = cc.egui_ctx.clone();
-        let palette = Palette::for_light_mode(platform::apps_use_light_theme());
+        let window = Window::from_handle(cc);
+        let palette = look(window, false);
         theme::install_fonts(&ctx);
         theme::apply(&ctx, &palette);
-
-        let window = Window::from_handle(cc);
-        let native_border = window.is_some_and(|w| w.apply_chrome(palette.border));
+        let native_border = window.is_some_and(|w| w.apply_chrome(palette.frame));
 
         let (tx, events) = mpsc::channel();
         let wake = {
@@ -109,18 +111,14 @@ impl App {
             expanded: false,
             compact_rect: None,
             focused: false,
+            motion: platform::animations_enabled(),
         })
     }
 
     fn show(&mut self, ctx: &egui::Context, anchor: Option<PhysicalRect>) {
-        let palette = Palette::for_light_mode(platform::apps_use_light_theme());
-        if palette != self.palette {
-            self.palette = palette;
-            theme::apply(ctx, &palette);
-            if let Some(w) = self.window {
-                self.native_border = w.set_border_color(palette.border);
-            }
-        }
+        self.refresh_look(ctx);
+        self.motion = platform::animations_enabled();
+        ui::begin_appear(ctx);
         if let Some(w) = self.window.filter(|_| !self.expanded) {
             w.place_near_tray(anchor.or_else(|| self.tray.anchor()));
         }
@@ -131,6 +129,19 @@ impl App {
         self.focus_search = true;
         self.bring_to_front = true;
         self.worker.send(Command::SetVisible(true));
+    }
+
+    /// Re-reads the system theme and re-applies the material for the current
+    /// mode, updating the palette when either changed.
+    fn refresh_look(&mut self, ctx: &egui::Context) {
+        let palette = look(self.window, self.expanded);
+        if palette != self.palette {
+            self.palette = palette;
+            theme::apply(ctx, &palette);
+            if let Some(w) = self.window {
+                self.native_border = w.set_border_color(palette.frame);
+            }
+        }
     }
 
     fn hide(&mut self, ctx: &egui::Context) {
@@ -300,11 +311,13 @@ impl App {
         }
         self.expanded = expanded;
         self.focus_search = true;
+        self.refresh_look(ctx);
+        ui::begin_appear(ctx);
     }
 
     fn pulse(&self) -> f32 {
         self.refreshed_at.map_or(0.0, |t| {
-            let progress = (t.elapsed().as_secs_f32() / motion::PULSE).min(1.0);
+            let progress = (t.elapsed().as_secs_f32() / theme::motion::PULSE).min(1.0);
             1.0 - progress * progress
         })
     }
@@ -356,6 +369,7 @@ impl eframe::App for App {
                 palette: &self.palette,
                 draw_border: !self.native_border && !self.expanded,
                 expanded: self.expanded,
+                motion: self.motion,
                 focus_search: std::mem::take(&mut self.focus_search),
                 pulse,
                 now: Instant::now(),
@@ -367,8 +381,26 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        egui::Color32::from(self.palette.bg).to_normalized_gamma_f32()
+        if self.palette.translucent() {
+            // Let the system material show through; the UI paints the tint.
+            [0.0; 4]
+        } else {
+            egui::Color32::from(self.palette.window).to_normalized_gamma_f32()
+        }
     }
+}
+
+/// The palette for the system theme, putting the matching material behind
+/// `window`: Acrylic for the panel, Mica in full screen.
+fn look(window: Option<Window>, expanded: bool) -> Palette {
+    let light = platform::apps_use_light_theme();
+    let backdrop = if expanded {
+        Backdrop::Mica
+    } else {
+        Backdrop::Acrylic
+    };
+    let material = window.is_some_and(|w| w.set_backdrop(backdrop, !light));
+    Palette::new(light, material)
 }
 
 // TODO(v2): MSI installer, code signing and auto-update.
@@ -386,6 +418,7 @@ fn main() -> Result<()> {
             .with_resizable(true)
             .with_taskbar(false)
             .with_always_on_top()
+            .with_transparent(true)
             .with_visible(false),
         ..Default::default()
     };

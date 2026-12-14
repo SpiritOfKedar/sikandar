@@ -141,9 +141,9 @@ impl Tray {
 }
 
 fn glyph_icon(light_taskbar: bool) -> Result<Icon> {
-    let palette = theme::Palette::for_light_mode(light_taskbar);
+    let palette = theme::Palette::new(light_taskbar, false);
     let size = (16.0 * platform::system_scale()).round().max(16.0) as u32;
-    Icon::from_rgba(glyph(size, palette.text), size, size).context("rendering tray glyph")
+    Icon::from_rgba(glyph(size, palette.text.rgb()), size, size).context("rendering tray glyph")
 }
 
 /// Renders the Sikandar mark — a port socket: a rounded square outline with two
@@ -218,7 +218,7 @@ mod tests {
         let tray_sizes = [16, 20, 24, 32, 40, 48];
         // A light taskbar gets the dark glyph and vice versa.
         for (name, light_taskbar) in [("tray-light.ico", true), ("tray-dark.ico", false)] {
-            let color = theme::Palette::for_light_mode(light_taskbar).text;
+            let color = theme::Palette::new(light_taskbar, false).text.rgb();
             let images = tray_sizes.map(|s| (s, glyph(s, color)));
             std::fs::write(dir.join(name), ico(&images))?;
         }
@@ -228,8 +228,9 @@ mod tests {
 
     /// The application icon: the light glyph on a dark rounded tile.
     fn app_tile(size: u32) -> Vec<u8> {
-        let dark = theme::Palette::for_light_mode(false);
-        let mark = glyph(size, dark.text);
+        let dark = theme::Palette::new(false, false);
+        let mark = glyph(size, dark.text.rgb());
+        let tile_color = dark.window.rgb();
         let c = size as f32 / 2.0;
         let mut out = Vec::with_capacity(mark.len());
         for (i, px) in mark.chunks_exact(4).enumerate() {
@@ -239,9 +240,9 @@ mod tests {
             let a = f32::from(px[3]) / 255.0;
             let mix = |g: u8, t: u8| (f32::from(t) * (1.0 - a) + f32::from(g) * a).round() as u8;
             out.extend_from_slice(&[
-                mix(px[0], dark.surface.r),
-                mix(px[1], dark.surface.g),
-                mix(px[2], dark.surface.b),
+                mix(px[0], tile_color.r),
+                mix(px[1], tile_color.g),
+                mix(px[2], tile_color.b),
                 (tile * 255.0).round() as u8,
             ]);
         }
