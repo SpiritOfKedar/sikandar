@@ -3039,6 +3039,7 @@ dependencies = [
  "comfy-table",
  "serde_json",
  "sikandar-core",
+ "windows 0.101.0",
 ]
 
 [[package]]

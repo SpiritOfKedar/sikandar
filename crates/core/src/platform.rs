@@ -28,6 +28,8 @@ mod imp {
         PROCESS_ACCESS_RIGHTS, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+
     use super::TerminateError;
 
     /// How long to wait for a terminated process to actually exit.
@@ -90,6 +92,14 @@ mod imp {
         open(pid, PROCESS_TERMINATE).is_ok()
     }
 
+    pub(crate) fn session_id(pid: u32) -> Option<u32> {
+        let mut session = 0u32;
+        // SAFETY: `session` is a valid out pointer.
+        unsafe { ProcessIdToSessionId(pid, &mut session) }
+            .ok()
+            .map(|()| session)
+    }
+
     pub(crate) fn is_elevated() -> bool {
         let mut token = HANDLE::default();
         // SAFETY: GetCurrentProcess returns a pseudo-handle; `token` is a valid out pointer.
@@ -126,12 +136,19 @@ mod imp {
         false
     }
 
+    pub(crate) fn session_id(_pid: u32) -> Option<u32> {
+        None
+    }
+
     pub(crate) fn is_elevated() -> bool {
         false
     }
 }
 
-pub(crate) use imp::{can_terminate, terminate};
+/// Session 0 hosts Windows services; interactive logons use session 1 and up.
+pub(crate) const SERVICE_SESSION: u32 = 0;
+
+pub(crate) use imp::{can_terminate, session_id, terminate};
 
 /// True when the current process runs with an elevated (administrator) token.
 pub fn is_elevated() -> bool {

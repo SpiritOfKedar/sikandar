@@ -13,6 +13,7 @@
 
 pub mod error;
 pub mod fingerprint;
+pub mod format;
 pub mod model;
 pub mod project;
 pub mod scanner;

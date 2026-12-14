@@ -1,5 +1,5 @@
-//! `sikandar` binary.
+//! `sikandar`: find and kill the dev servers holding your ports.
 
-fn main() {
-    sikandar_cli::run();
+fn main() -> std::process::ExitCode {
+    sikandar_cli::run()
 }

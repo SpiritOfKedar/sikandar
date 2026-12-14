@@ -4,7 +4,6 @@
 //! executable list and command-line pattern both match wins. To support a new
 //! server, add a [`Kind`] variant and a row to the table.
 
-use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -290,14 +289,11 @@ pub struct ProcessFacts<'a> {
     pub pid: u32,
     /// Executable file name as reported by the OS, e.g. `node.exe`.
     pub name: &'a str,
-    /// Full executable path, if known.
-    pub exe: Option<&'a Path>,
     /// Space-joined command line.
     pub cmdline: &'a str,
 }
 
-/// Classifies a process. Never fails; unrecognised processes are [`Kind::Unknown`],
-/// and anything running from the Windows directory is [`Kind::System`].
+/// Classifies a process. Never fails; unrecognised processes are [`Kind::Unknown`].
 pub fn classify(facts: &ProcessFacts<'_>) -> Kind {
     if facts.pid == 0 || facts.pid == 4 {
         return Kind::System;
@@ -313,9 +309,6 @@ pub fn classify(facts: &ProcessFacts<'_>) -> Kind {
     if let Some(rule) = matched {
         return rule.kind;
     }
-    if facts.exe.is_some_and(is_in_windows_dir) {
-        return Kind::System;
-    }
     Kind::Unknown
 }
 
@@ -328,17 +321,6 @@ fn exe_stem(name: &str) -> String {
     }
 }
 
-fn is_in_windows_dir(exe: &Path) -> bool {
-    static WINDIR: LazyLock<String> = LazyLock::new(|| {
-        std::env::var("SystemRoot")
-            .unwrap_or_else(|_| r"C:\Windows".to_owned())
-            .to_ascii_lowercase()
-    });
-    let exe = exe.to_string_lossy().to_ascii_lowercase();
-    exe.strip_prefix(WINDIR.as_str())
-        .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,7 +329,6 @@ mod tests {
         classify(&ProcessFacts {
             pid: 1234,
             name,
-            exe: None,
             cmdline,
         })
     }
@@ -464,19 +445,6 @@ mod tests {
         let facts = ProcessFacts {
             pid: 4,
             name: "System",
-            exe: None,
-            cmdline: "",
-        };
-        assert_eq!(classify(&facts), Kind::System);
-    }
-
-    #[test]
-    fn unknown_exe_under_windows_dir_is_system() {
-        let exe = Path::new(r"C:\Windows\System32\someservice.exe");
-        let facts = ProcessFacts {
-            pid: 999,
-            name: "someservice.exe",
-            exe: Some(exe),
             cmdline: "",
         };
         assert_eq!(classify(&facts), Kind::System);

@@ -22,6 +22,7 @@ struct StaticInfo {
     kind: Kind,
     project: Option<Project>,
     needs_elevation: bool,
+    is_system: bool,
 }
 
 /// A live view of the process table plus a cache keyed by `(pid, start_time)`.
@@ -101,7 +102,7 @@ impl ProcessTable {
                     exe: info.exe,
                     cmdline: info.cmdline,
                     cwd: info.cwd,
-                    is_system: info.kind == Kind::System,
+                    is_system: info.is_system,
                     kind: info.kind,
                     project: info.project,
                     needs_elevation: info.needs_elevation,
@@ -237,7 +238,6 @@ fn describe(sys: &System, pid: u32) -> StaticInfo {
         let kind = fingerprint::classify(&ProcessFacts {
             pid,
             name: "",
-            exe: None,
             cmdline: "",
         });
         return StaticInfo {
@@ -248,6 +248,7 @@ fn describe(sys: &System, pid: u32) -> StaticInfo {
             kind,
             project: None,
             needs_elevation: true,
+            is_system: true,
         };
     };
     let process_name = process.name().to_string_lossy().into_owned();
@@ -265,10 +266,14 @@ fn describe(sys: &System, pid: u32) -> StaticInfo {
     let kind = fingerprint::classify(&ProcessFacts {
         pid,
         name: &process_name,
-        exe: exe.as_deref(),
         cmdline: &joined,
     });
-    let project = if kind == Kind::System {
+    // Unrecognised processes in the services session (or whose session cannot even
+    // be read) are OS or vendor services, not something the user started.
+    let is_system = kind == Kind::System
+        || (kind == Kind::Unknown
+            && platform::session_id(pid).is_none_or(|s| s == platform::SERVICE_SESSION));
+    let project = if is_system {
         None
     } else {
         project::detect(cwd.as_deref(), &cmdline)
@@ -281,6 +286,7 @@ fn describe(sys: &System, pid: u32) -> StaticInfo {
         kind,
         project,
         needs_elevation: !platform::can_terminate(pid),
+        is_system,
     }
 }
 

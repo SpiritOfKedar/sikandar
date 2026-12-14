@@ -1,5 +1,5 @@
 //! `skd`: short alias for `sikandar`.
 
-fn main() {
-    sikandar_cli::run();
+fn main() -> std::process::ExitCode {
+    sikandar_cli::run()
 }

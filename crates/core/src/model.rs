@@ -89,9 +89,10 @@ impl PortEntry {
         }
     }
 
-    /// Seconds the owning process has been running, relative to `now` (Unix seconds).
-    pub fn uptime_secs(&self, now: u64) -> u64 {
-        now.saturating_sub(self.start_time)
+    /// Seconds the owning process has been running, relative to `now` (Unix
+    /// seconds). `None` when the start time could not be read (protected processes).
+    pub fn uptime_secs(&self, now: u64) -> Option<u64> {
+        (self.start_time > 0).then(|| now.saturating_sub(self.start_time))
     }
 
     /// The command line joined with spaces, for display and matching.
