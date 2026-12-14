@@ -71,6 +71,9 @@ struct App {
     quitting: bool,
     /// Full-screen mode: the panel fills the work area and stays open.
     expanded: bool,
+    /// The compact panel was dragged away from the tray: it stays where it was
+    /// put, and open, until closed.
+    floating: bool,
     /// Where the compact panel was before going full screen.
     compact_rect: Option<PhysicalRect>,
     /// The compact panel as last seen on screen. Hiding a minimised window
@@ -133,6 +136,7 @@ impl App {
             refreshed_at: None,
             quitting: false,
             expanded: false,
+            floating: false,
             compact_rect: None,
             last_compact: None,
             focused: false,
@@ -146,7 +150,7 @@ impl App {
         self.motion = platform::animations_enabled();
         ui::begin_appear(ctx);
         self.bring_back();
-        if let Some(w) = self.window.filter(|_| !self.expanded) {
+        if let Some(w) = self.window.filter(|_| !self.expanded && !self.floating) {
             if let Some(rect) = self.last_compact {
                 w.set_rect(rect);
             }
@@ -162,9 +166,9 @@ impl App {
         self.worker.send(Command::SetVisible(true));
     }
 
-    /// Makes the window reachable again if it was minimised or, in full screen,
-    /// is behind other windows. Nothing is drawn while it is minimised, so this
-    /// cannot wait for the next frame.
+    /// Makes the window reachable again if it was minimised or, when it stays
+    /// open, is behind other windows. Nothing is drawn while it is minimised, so
+    /// this cannot wait for the next frame.
     fn bring_back(&self) {
         if let Some(w) = self.window {
             w.restore();
@@ -173,9 +177,30 @@ impl App {
                 if let Some(work) = w.work_area() {
                     w.set_rect(work);
                 }
+            }
+            if self.stays_open() {
                 w.raise();
             }
         }
+    }
+
+    /// Whether the window behaves like an ordinary one, staying open behind
+    /// others, rather than like a tray popup.
+    fn stays_open(&self) -> bool {
+        self.expanded || self.floating
+    }
+
+    fn is_minimized(&self) -> bool {
+        self.window.is_some_and(Window::is_minimized)
+    }
+
+    /// The tray popup stays above other windows; everything else does not.
+    fn apply_level(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.stays_open() {
+            egui::WindowLevel::Normal
+        } else {
+            egui::WindowLevel::AlwaysOnTop
+        }));
     }
 
     /// The window rectangle, unless it is the stub Windows shrinks a minimised
@@ -206,6 +231,9 @@ impl App {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         self.visible = false;
+        // Next time it opens at the tray again.
+        self.floating = false;
+        self.apply_level(ctx);
         self.hidden_at = Some(Instant::now());
         self.state.reset_transient();
         self.worker.send(Command::SetVisible(false));
@@ -217,8 +245,8 @@ impl App {
                 let just_hidden = self
                     .hidden_at
                     .is_some_and(|t| t.elapsed() < TOGGLE_DEBOUNCE);
-                if self.visible && self.expanded && !self.focused {
-                    // Full screen stays open behind other windows: bring it back.
+                let behind = self.stays_open() && !self.focused;
+                if self.visible && (behind || self.is_minimized()) {
                     self.bring_back();
                     self.bring_to_front = true;
                     self.focus_search = true;
@@ -340,6 +368,21 @@ impl App {
             }
             Action::Retry => self.worker.send(Command::Refresh),
             Action::ToggleSystem => self.toggle_system(),
+            Action::Move => {
+                self.floating = true;
+                if self.expanded {
+                    // Like a maximised window: pulling it off the edge shrinks it.
+                    self.set_expanded(ctx, false);
+                    if let Some(w) = self.window {
+                        w.place_under_cursor(metrics::SEARCH_HEIGHT / 2.0);
+                    }
+                }
+                self.apply_level(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            Action::Minimize => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
             Action::Hide => self.hide(ctx),
             Action::ToggleExpanded => self.set_expanded(ctx, !self.expanded),
             Action::CycleAppearance => self.set_appearance(ctx, self.appearance.next()),
@@ -362,20 +405,17 @@ impl App {
             self.compact_rect = self.usable_rect().or(self.last_compact);
             w.set_rounded(false);
             w.set_rect(work);
-            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-                egui::WindowLevel::Normal,
-            ));
         } else {
             w.set_rounded(true);
-            match self.compact_rect.take().or(self.last_compact) {
-                Some(rect) => w.set_rect(rect),
-                None => w.place_near_tray(self.tray.anchor()),
+            if let Some(rect) = self.compact_rect.take().or(self.last_compact) {
+                w.set_rect(rect);
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-                egui::WindowLevel::AlwaysOnTop,
-            ));
+            if !self.floating {
+                w.place_near_tray(self.tray.anchor());
+            }
         }
         self.expanded = expanded;
+        self.apply_level(ctx);
         self.focus_search = true;
         self.refresh_look(ctx);
         ui::begin_appear(ctx);
@@ -411,9 +451,11 @@ impl eframe::App for App {
             self.focused = focused == Some(true);
             match focused {
                 Some(true) => self.focused_since_show = true,
-                Some(false) if self.focused_since_show && !self.expanded => {
+                Some(false)
+                    if self.focused_since_show && !self.stays_open() && !self.is_minimized() =>
+                {
                     let just_shown = self.shown_at.is_some_and(|t| t.elapsed() < FOCUS_GRACE);
-                    if just_shown && !self.window.is_some_and(Window::is_minimized) {
+                    if just_shown {
                         self.focused_since_show = false;
                         self.bring_to_front = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -508,9 +550,6 @@ fn main() -> Result<()> {
             .with_min_inner_size(metrics::MIN_SIZE)
             .with_decorations(false)
             .with_resizable(true)
-            // Without a taskbar button there is nothing to restore it from.
-            .with_minimize_button(false)
-            .with_taskbar(false)
             .with_always_on_top()
             .with_transparent(true)
             .with_visible(false),

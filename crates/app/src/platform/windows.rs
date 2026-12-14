@@ -178,6 +178,20 @@ impl Window {
         }
     }
 
+    /// Moves the window so the pointer holds it in the middle, `grip_y` logical
+    /// pixels below its top edge.
+    pub fn place_under_cursor(self, grip_y: f32) {
+        let Some(rect) = self.rect() else {
+            return;
+        };
+        let cursor = cursor_pos();
+        self.set_rect(PhysicalRect {
+            x: cursor.x - rect.width / 2,
+            y: cursor.y - (grip_y * self.scale()).round() as i32,
+            ..rect
+        });
+    }
+
     /// Brings the panel to the foreground so it receives keyboard input.
     pub fn bring_to_front(self) {
         // SAFETY: valid HWND.
@@ -186,8 +200,7 @@ impl Window {
         }
     }
 
-    /// Whether the window is minimised. The panel has no taskbar button, so only
-    /// Sikandar itself can bring it back.
+    /// Whether the window is minimised.
     pub fn is_minimized(self) -> bool {
         // SAFETY: valid HWND.
         unsafe { IsIconic(self.0) }.as_bool()

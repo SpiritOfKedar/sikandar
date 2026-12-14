@@ -219,6 +219,7 @@ Phosphor Regular.
 | `RADIUS` | 10 | Corner radius of rows, cards and buttons |
 | `TILE` / `TILE_SMALL` | 36 / 28 | Kind icon tiles |
 | `ICON_BUTTON` | 30 | Circular icon buttons |
+| `WINDOW_BUTTON_GAP` | 8 | Gap between minimise, full screen and close |
 | `CHIP` / `CHIP_PAD` / `CHIP_GAP` | 24 / 8 / 6 | Search syntax chips: height, label padding, gap |
 | `DETAIL_WIDTH` | 380 | Full-screen detail pane |
 | `WINDOW_SIZE` / `MIN_SIZE` | 600×720 / 460×360 | Compact panel |
@@ -242,6 +243,13 @@ always keeps at least 200 px.
 - **Search field:** the placeholder uses the same font, size and line as typed
   text. Syntax examples are chips after it, never part of the placeholder;
   only the ones that fit are shown, and they go away on the first character.
+- **Window controls:** minimise, full screen and close sit at the trailing edge
+  of the search bar, in the order Windows uses. Close hides to the tray and its
+  tooltip says so. The bar's empty space is the title bar: drag to move,
+  double-click for full screen.
+- **Tray popup or window:** next to the tray the panel is a popup, above other
+  windows and gone when it loses focus. Dragged away, it becomes an ordinary
+  window until it is closed.
 - **Empty states:** a 40 px glyph, a title, one line of body text, and one way
   forward (try again, key caps, or syntax chips).
 - **Cards (detail pane):** an uppercase `SMALL` section title, then label and

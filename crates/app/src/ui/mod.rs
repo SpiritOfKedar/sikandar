@@ -43,6 +43,10 @@ pub enum Action {
     ToggleExpanded,
     /// Next appearance: System, Light, Dark.
     CycleAppearance,
+    /// Start moving the window with the pointer.
+    Move,
+    /// Minimise to the taskbar.
+    Minimize,
     /// Hide the panel.
     Hide,
 }

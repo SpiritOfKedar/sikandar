@@ -263,6 +263,8 @@ pub mod metrics {
     pub const TILE_SMALL: f32 = 28.0;
     /// Diameter of a circular icon button.
     pub const ICON_BUTTON: f32 = 30.0;
+    /// Gap between the minimise, full-screen and close buttons.
+    pub const WINDOW_BUTTON_GAP: f32 = 8.0;
     /// Height of a search syntax chip.
     pub const CHIP: f32 = 24.0;
     /// Padding on each side of a chip's label.

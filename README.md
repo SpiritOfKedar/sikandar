@@ -1,7 +1,21 @@
-# Sikandar
+<p align="center">
+  <img src="assets/banner.jpg" alt="Detail of the Alexander Mosaic" width="100%">
+</p>
 
-A Windows dev-port manager. See what is listening, which project it belongs to,
-and kill it — from a tray panel or the terminal.
+<h1 align="center">Sikandar</h1>
+
+<p align="center">
+  A development port manager for Windows.<br>
+  See what is listening, which project it belongs to, and stop it, from the system tray or the terminal.
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#desktop-app">Desktop app</a> ·
+  <a href="#command-line">Command line</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#development">Development</a>
+</p>
 
 ```
 PORT   KIND  PROJECT          PID    PROCESS    UPTIME
@@ -11,21 +25,77 @@ PORT   KIND  PROJECT          PID    PROCESS    UPTIME
 8080   SPR   billing-service  11288  java.exe   2m
 ```
 
-## Workspace
+## Installation
 
-| Crate         | What                                                                   |
-| ------------- | ---------------------------------------------------------------------- |
-| `crates/core` | `sikandar-core`: scanning, process info, fingerprinting, project detection, tree kill |
-| `crates/cli`  | `sikandar` and its alias `skd`                                         |
-| `crates/app`  | `sikandar-app`: the tray panel (eframe/egui)                           |
-
-Requires Windows 10 or later and a stable Rust toolchain (MSRV 1.85).
+Sikandar is built from source. It requires Windows 10 or later and a stable
+Rust toolchain (1.85 or newer).
 
 ```powershell
+git clone https://github.com/SpiritOfKedar/sikandar.git
+cd sikandar
 cargo build --release
 ```
 
-## CLI
+The programs are written to `target\release`:
+
+| Program            | Purpose                        |
+| ------------------ | ------------------------------ |
+| `sikandar-app.exe` | Desktop app                    |
+| `sikandar.exe`     | Command line                   |
+| `skd.exe`          | Short alias for `sikandar.exe` |
+
+## Desktop app
+
+Run `sikandar-app`. Click the tray icon or press **Ctrl+Alt+P** to show or hide
+the panel. Starting the app again also opens it, and `sikandar-app --show` opens
+it on the first start.
+
+**Compact panel.** Opens above the tray and hides when it loses focus. Drag the
+empty part of the search bar to move it; it then stays open until you close it.
+Resize it from its top and left edges.
+
+**Full screen.** Press F11, double-click the search bar or use the middle window
+button. It shows a table of every port with its process, address, memory, CPU
+and uptime, and a detail pane for the selected port.
+
+Closing the window keeps Sikandar running in the tray. To exit, choose *Quit* in
+the tray menu, which also has settings for system processes, appearance (System,
+Light or Dark) and starting with Windows.
+
+### Keyboard shortcuts
+
+| Key            | Action                                              |
+| -------------- | --------------------------------------------------- |
+| type           | search; an exact port number selects it             |
+| ↑ / ↓          | move selection                                      |
+| Enter          | open `http://localhost:<port>`                      |
+| Ctrl+O         | open the project folder                             |
+| Ctrl+C         | copy the URL                                        |
+| Del / Ctrl+K   | stop (press twice within 3s to confirm)             |
+| F11            | full screen on / off                                |
+| Alt+F4         | close to the tray                                   |
+| Esc            | clear the search, then leave full screen, then hide |
+
+### Search
+
+Terms are separated by spaces, and a row must match all of them. Case does not
+matter.
+
+| Term                              | Matches                                                  |
+| --------------------------------- | -------------------------------------------------------- |
+| `web`                             | port, project, kind, process, command line or path       |
+| `517`, `:5173`                    | ports containing the digits, or that exact PID           |
+| `3000-3999`, `>8000`, `<=1024`    | port ranges                                              |
+| `kind:` `project:` `proc:` `pid:` `port:` `cmd:` `path:` | that field only (`k:` `p:` `pr:` for short) |
+| `is:dev`, `is:admin`, `is:system` | recognised dev servers, needs elevation, system          |
+| `-term`                           | excludes what `term` matches                             |
+
+### Administrator rights
+
+Rows with a shield belong to processes that need elevation. Confirming Stop on
+one offers to relaunch Sikandar as administrator.
+
+## Command line
 
 ```
 sikandar ls [--all] [--json] [--udp]   list listening ports (default command)
@@ -41,60 +111,15 @@ Exit codes: `0` ok · `1` error · `2` nothing listening / process gone ·
 `3` access denied. Colour is used only for kind tags and errors, and is off
 when output is not a terminal or `NO_COLOR` is set.
 
-## Tray panel
+## Docker
 
-Run `sikandar-app`. Click the tray icon or press **Ctrl+Alt+P** to toggle the
-panel; starting `sikandar-app` again also opens it. `sikandar-app --show` opens
-the panel on a first start too. The compact panel sits above the tray, can be
-resized from its top and left edges, and hides when it loses focus.
-
-**Full screen** (F11 or the corner button) fills the monitor's work area with
-a table — port, name, kind, process, PID, address, memory, CPU, uptime — and a
-detail pane for the selected port with its command line, paths and actions.
-It stays open when another window takes focus; the hotkey brings it back.
-
-| Key            | Action                                              |
-| -------------- | --------------------------------------------------- |
-| type           | search; an exact port number selects it             |
-| ↑ / ↓          | move selection                                      |
-| Enter          | open `http://localhost:<port>`                      |
-| Ctrl+O         | open the project folder                             |
-| Ctrl+C         | copy the URL                                        |
-| Del / Ctrl+K   | stop (press twice within 3s to confirm)             |
-| F11            | full screen on / off                                |
-| Esc            | clear the search, then leave full screen, then hide |
-
-### Search
-
-Space-separated terms; a row must match all of them. Case does not matter.
-
-| Term                              | Matches                                                  |
-| --------------------------------- | -------------------------------------------------------- |
-| `web`                             | port, project, kind, process, command line or path       |
-| `517`, `:5173`                    | ports containing the digits, or that exact PID           |
-| `3000-3999`, `>8000`, `<=1024`    | port ranges                                              |
-| `kind:` `project:` `proc:` `pid:` `port:` `cmd:` `path:` | that field only (`k:` `p:` `pr:` for short) |
-| `is:dev`, `is:admin`, `is:system` | recognised dev servers, needs elevation, system          |
-| `-term`                           | excludes what `term` matches                             |
-
-Rows with a shield need elevation; confirming Kill on them offers to relaunch
-Sikandar as administrator. The tray menu toggles system processes and
-starting with Windows (`HKCU\…\Run`).
-
-The panel polls every 2s while visible and every 10s while hidden, on a
-background thread.
-
-**Appearance** — System (follow the Windows app theme), Light or Dark. Switch
-it with the sun/moon button in the footer (it cycles through the three) or from
-the tray menu's *Appearance* submenu. The choice is saved in
-`HKCU\Software\Sikandar` (`Appearance`) and applies right away.
-
-On Windows 11 the panel sits on the system Acrylic material (Mica in full
-screen) and falls back to an opaque background elsewhere. Selection, hover,
-the switch and the panel's entrance move on critically damped springs, which
-start from wherever the motion currently is, so a new target mid-flight
-redirects it smoothly (`crates/app/src/motion.rs`). With *Animation effects*
-turned off in Windows settings, everything jumps instead.
+Ports published by Docker Desktop containers (`-p 5432:5432`) are held on
+Windows by Docker's backend, so Sikandar asks `docker ps` which container
+published each one and shows the container name and image instead of
+`com.docker.backend`. Stop runs `docker stop <container>`; it never kills
+Docker's engine, which would take every container down. Search matches
+container names and images (`p:postgres`). When Docker is not running, these
+ports simply show without container names.
 
 ## How it works
 
@@ -111,31 +136,18 @@ turned off in Windows settings, everything jumps instead.
   terminates descendants leaves-first and then the root, and re-scans until
   the port is released. Access denied is reported separately from other
   failures.
-
-## Assets
-
-`assets/icons/sikandar.png` is the logo. `sikandar.ico` (embedded in
-`sikandar-app.exe` and shown in the tray) and `sikandar-window.png` are made
-from it; sizes up to 40 px show only the face. After changing the logo,
-regenerate them with:
-
-```powershell
-cargo test -p sikandar-app -- --ignored write_icon_assets
-```
-
-UI text and numbers use Segoe UI Variable and command lines use Cascadia Mono,
-both loaded from
-`C:\Windows\Fonts`. When they are missing, the bundled
-[Inter](https://github.com/rsms/inter) 4.1 and
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 2.304 variable
-fonts in `assets/fonts` are used instead. Both are under the SIL Open Font
-License 1.1 (`assets/fonts/*-OFL.txt`).
+- **Polling** — every 2 seconds while the panel is visible and every 10 seconds
+  while it is hidden, on a background thread.
 
 ## Development
 
-UI changes follow the design system in [DESIGN.md](DESIGN.md): its principles,
-spring motion, materials and the tokens in `crates/app/src/theme.rs`, plus a
-review checklist.
+| Crate         | What                                                                   |
+| ------------- | ---------------------------------------------------------------------- |
+| `crates/core` | `sikandar-core`: scanning, process info, fingerprinting, project detection, tree kill |
+| `crates/cli`  | `sikandar` and its alias `skd`                                         |
+| `crates/app`  | `sikandar-app`: the tray panel (eframe/egui)                           |
+
+Run these before committing:
 
 ```powershell
 cargo fmt --check
@@ -143,17 +155,30 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-## Docker
+UI changes follow the design system in [DESIGN.md](DESIGN.md).
 
-Ports published by Docker Desktop containers (`-p 5432:5432`) are held on
-Windows by Docker's backend, so Sikandar asks `docker ps` which container
-published each one and shows the container name and image instead of
-`com.docker.backend`. Stop runs `docker stop <container>`; it never kills
-Docker's engine, which would take every container down. Search matches
-container names and images (`p:postgres`). When Docker is not running, these
-ports simply show without container names.
+### Icons
 
-## Not yet
+`sikandar.ico` and `sikandar-window.png` in `assets/icons` are generated from
+`sikandar.png`. Sizes up to 40 px show only the face. Regenerate them after
+changing the logo:
 
-macOS/Linux, toasts, a settings window, an installer,
-code signing and auto-update are not implemented (`TODO(v2)` in the source).
+```powershell
+cargo test -p sikandar-app -- --ignored write_icon_assets
+```
+
+### Fonts
+
+The app uses Segoe UI Variable and Cascadia Mono from Windows. When they are
+missing it falls back to the bundled [Inter](https://github.com/rsms/inter) and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL
+Open Font License 1.1 (`assets/fonts/*-OFL.txt`).
+
+## Limitations
+
+Sikandar runs on Windows only. There is no installer, code signing or automatic
+update yet.
+
+## License
+
+MIT
