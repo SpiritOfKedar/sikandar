@@ -8,7 +8,8 @@ use std::mem::size_of;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HWND, POINT, RECT,
+    CloseHandle, GetLastError, LocalFree, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HLOCAL, HWND,
+    POINT, RECT, WAIT_OBJECT_0,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR,
@@ -18,16 +19,24 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
     RRF_RT_REG_SZ,
 };
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
+    INFINITE,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, SetForegroundWindow, SetWindowPos, SystemParametersInfoW,
-    SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    AllowSetForegroundWindow, GetCursorPos, GetWindowRect, IsIconic, SetForegroundWindow,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST,
+    SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
+    SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 use crate::theme::Rgb;
@@ -174,6 +183,42 @@ impl Window {
         // SAFETY: valid HWND.
         unsafe {
             let _ = SetForegroundWindow(self.0);
+        }
+    }
+
+    /// Whether the window is minimised. The panel has no taskbar button, so only
+    /// Sikandar itself can bring it back.
+    pub fn is_minimized(self) -> bool {
+        // SAFETY: valid HWND.
+        unsafe { IsIconic(self.0) }.as_bool()
+    }
+
+    /// Undoes a minimise; nothing happens if the window is not minimised.
+    pub fn restore(self) {
+        if self.is_minimized() {
+            // SAFETY: valid HWND.
+            unsafe {
+                let _ = ShowWindow(self.0, SW_RESTORE);
+            }
+        }
+    }
+
+    /// Lifts the window above the others without keeping it there. Works even
+    /// when Windows refuses to give it the foreground.
+    pub fn raise(self) {
+        for order in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            // SAFETY: valid HWND; only the z-order changes.
+            unsafe {
+                let _ = SetWindowPos(
+                    self.0,
+                    Some(order),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 
@@ -334,21 +379,9 @@ fn read_personalize_flag(value: PCWSTR) -> Option<bool> {
     status.is_ok().then_some(data != 0)
 }
 
-/// System DPI scale (1.0 = 96 DPI), used to size the tray glyph.
-pub fn system_scale() -> f32 {
-    // SAFETY: no preconditions.
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() };
-    dpi as f32 / 96.0
-}
-
 /// Whether apps should use the light theme (`AppsUseLightTheme`). Defaults to dark.
 pub fn apps_use_light_theme() -> bool {
     read_personalize_flag(w!("AppsUseLightTheme")).unwrap_or(false)
-}
-
-/// Whether the taskbar uses the light theme (`SystemUsesLightTheme`). Defaults to dark.
-pub fn taskbar_uses_light_theme() -> bool {
-    read_personalize_flag(w!("SystemUsesLightTheme")).unwrap_or(false)
 }
 
 /// Opens a URL or folder with its default handler.
@@ -375,11 +408,15 @@ pub fn relaunch_as_admin() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    shell_execute(w!("runas"), &exe.to_string_lossy(), Some(SHOW_ON_START_ARG))
+    shell_execute(w!("runas"), &exe.to_string_lossy(), Some(RELAUNCH_ARG))
 }
 
 /// Command-line flag telling a fresh instance to open the panel immediately.
 pub const SHOW_ON_START_ARG: &str = "--show";
+
+/// Command-line flag for the elevated copy started by [`relaunch_as_admin`]: it
+/// waits for the previous instance to exit, then opens the panel.
+pub const RELAUNCH_ARG: &str = "--relaunch";
 
 /// Whether Sikandar is registered to start with Windows.
 pub fn autostart_enabled() -> bool {
@@ -497,6 +534,93 @@ pub fn single_instance() -> Option<InstanceLock> {
     Some(InstanceLock(handle))
 }
 
+const SHOW_EVENT: PCWSTR = w!("Local\\Sikandar.Show");
+
+/// Lets a second launch ask this instance to open its panel.
+pub struct ShowSignal(HANDLE);
+
+// SAFETY: event handles may be used from any thread.
+unsafe impl Send for ShowSignal {}
+
+impl Drop for ShowSignal {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateEventW and is closed once.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+impl ShowSignal {
+    /// Creates the signal. A request sent before [`Self::wait`] is kept.
+    pub fn create() -> Option<Self> {
+        Self::create_named(SHOW_EVENT)
+    }
+
+    fn create_named(name: PCWSTR) -> Option<Self> {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // Interactive users may set the event and nothing else. The medium
+        // label keeps that working when this instance is elevated and the
+        // second launch is not.
+        // SAFETY: constant SDDL and a valid out pointer.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("D:(A;;0x0002;;;IU)S:(ML;;NW;;;ME)"),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+        }
+        .ok()?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        // SAFETY: `attributes` and `name` are valid for the call; the descriptor
+        // was allocated by the conversion above and is freed once, after use.
+        let handle = unsafe {
+            let handle = CreateEventW(Some(&attributes), false, false, name);
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+            handle
+        };
+        handle.ok().map(Self)
+    }
+
+    /// Blocks until another launch asks for the panel. False if waiting failed.
+    pub fn wait(&self) -> bool {
+        self.wait_for(INFINITE)
+    }
+
+    fn wait_for(&self, millis: u32) -> bool {
+        // SAFETY: the handle is valid while `self` lives.
+        unsafe { WaitForSingleObject(self.0, millis) == WAIT_OBJECT_0 }
+    }
+}
+
+/// Asks the running instance to open its panel. False if it cannot be reached.
+pub fn show_running_instance() -> bool {
+    // This process was just started by the user, so it may take the foreground;
+    // pass that right on, or Windows would keep the panel behind.
+    // SAFETY: no preconditions.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    signal_named(SHOW_EVENT)
+}
+
+fn signal_named(name: PCWSTR) -> bool {
+    // SAFETY: NUL-terminated name; the handle is closed once, after use.
+    unsafe {
+        let Ok(handle) = OpenEventW(EVENT_MODIFY_STATE, false, name) else {
+            return false;
+        };
+        let signalled = SetEvent(handle).is_ok();
+        let _ = CloseHandle(handle);
+        signalled
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,6 +632,19 @@ mod tests {
         bottom: 1080,
     };
     const SIZE: (i32, i32) = (440, 580);
+
+    #[test]
+    fn show_signal_is_delivered_once_and_kept_until_waited_for() {
+        let name = w!("Local\\Sikandar.Show.Test");
+        assert!(!signal_named(name));
+        let Some(signal) = ShowSignal::create_named(name) else {
+            panic!("creating the event failed");
+        };
+        assert!(!signal.wait_for(0));
+        assert!(signal_named(name));
+        assert!(signal.wait_for(0));
+        assert!(!signal.wait_for(0));
+    }
 
     #[test]
     fn bottom_taskbar_places_panel_above_icon_clamped_to_right_edge() {

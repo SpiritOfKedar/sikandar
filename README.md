@@ -44,8 +44,9 @@ when output is not a terminal or `NO_COLOR` is set.
 ## Tray panel
 
 Run `sikandar-app`. Click the tray icon or press **Ctrl+Alt+P** to toggle the
-panel. The compact panel sits above the tray, can be resized from its top and
-left edges, and hides when it loses focus.
+panel; starting `sikandar-app` again also opens it. `sikandar-app --show` opens
+the panel on a first start too. The compact panel sits above the tray, can be
+resized from its top and left edges, and hides when it loses focus.
 
 **Full screen** (F11 or the corner button) fills the monitor's work area with
 a table — port, name, kind, process, PID, address, memory, CPU, uptime — and a
@@ -113,9 +114,10 @@ turned off in Windows settings, everything jumps instead.
 
 ## Assets
 
-`assets/icons` holds the tray glyph for light and dark taskbars and the
-application icon (embedded in `sikandar-app.exe`). They are rendered from the
-same code the tray uses at runtime; regenerate them with:
+`assets/icons/sikandar.png` is the logo. `sikandar.ico` (embedded in
+`sikandar-app.exe` and shown in the tray) and `sikandar-window.png` are made
+from it; sizes up to 40 px show only the face. After changing the logo,
+regenerate them with:
 
 ```powershell
 cargo test -p sikandar-app -- --ignored write_icon_assets

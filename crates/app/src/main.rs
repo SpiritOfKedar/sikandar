@@ -31,7 +31,7 @@ use worker::{Command, Update, Worker};
 pub enum AppEvent {
     /// Tray left-click (with the icon rectangle) or hotkey (without).
     Toggle(Option<PhysicalRect>),
-    /// Menu: Open.
+    /// Menu: Open, or Sikandar was launched again.
     Show,
     /// Menu: Show system processes.
     ToggleSystem,
@@ -47,6 +47,11 @@ pub enum AppEvent {
 /// caused the focus loss; it must not reopen the panel.
 const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// Focus lost this soon after the panel showed was taken by another window
+/// settling (such as Explorer after a double-click), not by the user leaving:
+/// the panel takes it back instead of hiding.
+const FOCUS_GRACE: Duration = Duration::from_millis(500);
+
 struct App {
     state: State,
     worker: Worker,
@@ -58,6 +63,7 @@ struct App {
     native_border: bool,
     visible: bool,
     focused_since_show: bool,
+    shown_at: Option<Instant>,
     hidden_at: Option<Instant>,
     focus_search: bool,
     bring_to_front: bool,
@@ -67,6 +73,9 @@ struct App {
     expanded: bool,
     /// Where the compact panel was before going full screen.
     compact_rect: Option<PhysicalRect>,
+    /// The compact panel as last seen on screen. Hiding a minimised window
+    /// leaves it title-bar sized, so showing it again needs the real size.
+    last_compact: Option<PhysicalRect>,
     /// Whether the window has keyboard focus.
     focused: bool,
     /// Whether Windows animations are on.
@@ -76,7 +85,11 @@ struct App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, show_on_start: bool) -> Result<Self> {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        show_on_start: bool,
+        show_signal: Option<platform::ShowSignal>,
+    ) -> Result<Self> {
         let ctx = cc.egui_ctx.clone();
         let window = Window::from_handle(cc);
         let appearance = platform::read_setting(APPEARANCE_SETTING)
@@ -94,6 +107,10 @@ impl App {
         let tray = tray::Tray::new(tx.clone(), wake.clone(), appearance)?;
         // A taken hotkey is not fatal: the tray still works.
         let hotkey = hotkey::Hotkey::register(tx.clone(), wake.clone()).ok();
+        if let Some(signal) = show_signal {
+            listen_for_launches(signal, tx.clone(), wake.clone())
+                .map_err(|e| anyhow!("starting launch listener: {e}"))?;
+        }
         let worker = Worker::spawn(wake).map_err(|e| anyhow!("starting scanner thread: {e}"))?;
         if show_on_start {
             let _ = tx.send(AppEvent::Show);
@@ -109,6 +126,7 @@ impl App {
             native_border,
             visible: false,
             focused_since_show: false,
+            shown_at: None,
             hidden_at: None,
             focus_search: false,
             bring_to_front: false,
@@ -116,6 +134,7 @@ impl App {
             quitting: false,
             expanded: false,
             compact_rect: None,
+            last_compact: None,
             focused: false,
             motion: platform::animations_enabled(),
             appearance,
@@ -126,16 +145,46 @@ impl App {
         self.refresh_look(ctx);
         self.motion = platform::animations_enabled();
         ui::begin_appear(ctx);
+        self.bring_back();
         if let Some(w) = self.window.filter(|_| !self.expanded) {
+            if let Some(rect) = self.last_compact {
+                w.set_rect(rect);
+            }
             w.place_near_tray(anchor.or_else(|| self.tray.anchor()));
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         self.visible = true;
+        self.shown_at = Some(Instant::now());
         self.focused_since_show = false;
         self.focus_search = true;
         self.bring_to_front = true;
         self.worker.send(Command::SetVisible(true));
+    }
+
+    /// Makes the window reachable again if it was minimised or, in full screen,
+    /// is behind other windows. Nothing is drawn while it is minimised, so this
+    /// cannot wait for the next frame.
+    fn bring_back(&self) {
+        if let Some(w) = self.window {
+            w.restore();
+            if self.expanded {
+                // Hiding a minimised window loses its size; fill the screen again.
+                if let Some(work) = w.work_area() {
+                    w.set_rect(work);
+                }
+                w.raise();
+            }
+        }
+    }
+
+    /// The window rectangle, unless it is the stub Windows shrinks a minimised
+    /// window to (which outlives the minimised state once the window is hidden).
+    fn usable_rect(&self) -> Option<PhysicalRect> {
+        let [min_width, min_height] = metrics::MIN_SIZE;
+        self.window?
+            .rect()
+            .filter(|r| r.width as f32 >= min_width && r.height as f32 >= min_height)
     }
 
     /// Re-reads the system theme and re-applies the material for the current
@@ -170,6 +219,7 @@ impl App {
                     .is_some_and(|t| t.elapsed() < TOGGLE_DEBOUNCE);
                 if self.visible && self.expanded && !self.focused {
                     // Full screen stays open behind other windows: bring it back.
+                    self.bring_back();
                     self.bring_to_front = true;
                     self.focus_search = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -215,7 +265,6 @@ impl App {
                 self.state.apply_scan(result);
                 self.refreshed_at = Some(Instant::now());
                 self.tray.set_count(self.state.listening());
-                self.tray.sync_theme();
             }
             Update::Killed { key, result } => {
                 // TODO(v2): toast when a kill finishes while the panel is hidden.
@@ -310,7 +359,7 @@ impl App {
             let Some(work) = w.work_area() else {
                 return;
             };
-            self.compact_rect = w.rect();
+            self.compact_rect = self.usable_rect().or(self.last_compact);
             w.set_rounded(false);
             w.set_rect(work);
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
@@ -318,7 +367,7 @@ impl App {
             ));
         } else {
             w.set_rounded(true);
-            match self.compact_rect.take() {
+            match self.compact_rect.take().or(self.last_compact) {
                 Some(rect) => w.set_rect(rect),
                 None => w.place_near_tray(self.tray.anchor()),
             }
@@ -354,12 +403,24 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hide(ctx);
         }
+        if self.visible && !self.expanded {
+            self.last_compact = self.usable_rect().or(self.last_compact);
+        }
         if self.visible {
             let focused = ctx.input(|i| i.viewport().focused);
             self.focused = focused == Some(true);
             match focused {
                 Some(true) => self.focused_since_show = true,
-                Some(false) if self.focused_since_show && !self.expanded => self.hide(ctx),
+                Some(false) if self.focused_since_show && !self.expanded => {
+                    let just_shown = self.shown_at.is_some_and(|t| t.elapsed() < FOCUS_GRACE);
+                    if just_shown && !self.window.is_some_and(Window::is_minimized) {
+                        self.focused_since_show = false;
+                        self.bring_to_front = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    } else {
+                        self.hide(ctx);
+                    }
+                }
                 _ => {}
             }
         }
@@ -426,17 +487,29 @@ fn look(window: Option<Window>, expanded: bool, appearance: Appearance) -> Palet
 
 // TODO(v2): MSI installer, code signing and auto-update.
 fn main() -> Result<()> {
-    let show_on_start = std::env::args().any(|a| a == platform::SHOW_ON_START_ARG);
-    let _lock = acquire_instance_lock(show_on_start)?;
+    let has_arg = |name: &str| std::env::args().any(|a| a == name);
+    let relaunched = has_arg(platform::RELAUNCH_ARG);
+    let show_on_start = relaunched || has_arg(platform::SHOW_ON_START_ARG);
+    let Some(_lock) = acquire_instance_lock(relaunched) else {
+        if platform::show_running_instance() {
+            return Ok(());
+        }
+        return Err(anyhow!("Sikandar is already running"));
+    };
+    // Not fatal if missing: the tray and hotkey still open the panel.
+    let show_signal = platform::ShowSignal::create();
 
     let [width, height] = metrics::WINDOW_SIZE;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Sikandar")
+            .with_icon(window_icon()?)
             .with_inner_size([width, height])
             .with_min_inner_size(metrics::MIN_SIZE)
             .with_decorations(false)
             .with_resizable(true)
+            // Without a taskbar button there is nothing to restore it from.
+            .with_minimize_button(false)
             .with_taskbar(false)
             .with_always_on_top()
             .with_transparent(true)
@@ -446,22 +519,56 @@ fn main() -> Result<()> {
     eframe::run_native(
         "Sikandar",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, show_on_start)?))),
+        Box::new(move |cc| Ok(Box::new(App::new(cc, show_on_start, show_signal)?))),
     )
     .map_err(|e| anyhow!("{e}"))
 }
 
-/// Takes the single-instance lock. A relaunched (elevated) instance waits for
-/// the previous one to exit first.
-fn acquire_instance_lock(wait: bool) -> Result<platform::InstanceLock> {
+/// The icon Windows shows for the window, such as in Alt+Tab.
+fn window_icon() -> Result<egui::IconData> {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icons/sikandar-window.png"))
+        .map_err(|e| anyhow!("decoding window icon: {e}"))
+}
+
+/// Opens the panel whenever Sikandar is launched again while running.
+fn listen_for_launches(
+    signal: platform::ShowSignal,
+    events: mpsc::Sender<AppEvent>,
+    wake: impl Fn() + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("sikandar-launches".into())
+        .spawn(move || {
+            while signal.wait() && events.send(AppEvent::Show).is_ok() {
+                wake();
+            }
+        })?;
+    Ok(())
+}
+
+/// Takes the single-instance lock; `None` if another instance keeps it. A
+/// relaunched (elevated) instance waits for the previous one to exit first.
+fn acquire_instance_lock(wait: bool) -> Option<platform::InstanceLock> {
     let deadline = Instant::now() + Duration::from_secs(if wait { 5 } else { 0 });
     loop {
         if let Some(lock) = platform::single_instance() {
-            return Ok(lock);
+            return Some(lock);
         }
         if Instant::now() >= deadline {
-            return Err(anyhow!("Sikandar is already running"));
+            return None;
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_icon_decodes() -> Result<()> {
+        let icon = window_icon()?;
+        assert_eq!((icon.width, icon.height), (256, 256));
+        Ok(())
     }
 }

@@ -16,7 +16,7 @@ use egui::{
     Shadow, Stroke, Visuals,
 };
 
-/// An opaque sRGB colour (DWM border, tray glyph).
+/// An opaque sRGB colour (DWM border).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
     /// Red.

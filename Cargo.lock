@@ -3173,6 +3173,7 @@ dependencies = [
  "egui-phosphor",
  "embed-resource",
  "global-hotkey",
+ "image",
  "raw-window-handle",
  "sikandar-core",
  "tray-icon",
