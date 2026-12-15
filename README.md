@@ -128,10 +128,13 @@ ports simply show without container names.
 - **Processes** — `sysinfo`, with static details cached per
   `(pid, start time)`. Processes in session 0 count as system.
 - **Kind** — a rule table matching executable names and command lines
-  (`crates/core/src/fingerprint.rs`); the first match wins.
+  (`crates/core/src/fingerprint.rs`); the first match wins. Go, Rust and .NET
+  programs can have any name, so they are recognised by their build directory
+  (such as `target\debug`) or, for Go and Rust, by sitting inside a project
+  with a `go.mod` or `Cargo.toml`.
 - **Project** — walks up from the working directory (or a script path in the
   command line) to the nearest `package.json`, `pom.xml`, `build.gradle`,
-  `Cargo.toml`, `pyproject.toml` or `manage.py`.
+  `Cargo.toml`, `go.mod`, `pyproject.toml` or `manage.py`.
 - **Kill** — re-checks the process start time to guard against PID reuse,
   terminates descendants leaves-first and then the root, and re-scans until
   the port is released. Access denied is reported separately from other

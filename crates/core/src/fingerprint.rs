@@ -3,7 +3,13 @@
 //! Classification is driven by the static [`RULES`] table: the first rule whose
 //! executable list and command-line pattern both match wins. To support a new
 //! server, add a [`Kind`] variant and a row to the table.
+//!
+//! Go, Rust and .NET programs compile to executables with arbitrary names, so
+//! the table cannot know them. They are recognised by where they were built
+//! (`classify_build_output`) or by the project they sit in
+//! (`classify_in_project`).
 
+use std::path::{Component, Path};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -19,6 +25,7 @@ pub enum Kind {
     Angular,
     CreateReactApp,
     Webpack,
+    Deno,
     NodeGeneric,
     SpringBoot,
     JavaGeneric,
@@ -27,8 +34,15 @@ pub enum Kind {
     Flask,
     PythonGeneric,
     Rails,
+    Php,
+    Go,
+    Rust,
+    #[serde(rename = "dotnet")]
+    DotNet,
+    Nginx,
     Postgres,
     MySql,
+    SqlServer,
     Redis,
     Mongo,
     Docker,
@@ -46,6 +60,7 @@ impl Kind {
             Self::Angular => "NG",
             Self::CreateReactApp => "CRA",
             Self::Webpack => "WPK",
+            Self::Deno => "DENO",
             Self::NodeGeneric => "NODE",
             Self::SpringBoot => "SPR",
             Self::JavaGeneric => "JAVA",
@@ -54,8 +69,14 @@ impl Kind {
             Self::Flask => "FLSK",
             Self::PythonGeneric => "PY",
             Self::Rails => "RB",
+            Self::Php => "PHP",
+            Self::Go => "GO",
+            Self::Rust => "RUST",
+            Self::DotNet => ".NET",
+            Self::Nginx => "NGX",
             Self::Postgres => "PG",
             Self::MySql => "MYSQ",
+            Self::SqlServer => "MSSQ",
             Self::Redis => "RDS",
             Self::Mongo => "MGO",
             Self::Docker => "DKR",
@@ -73,6 +94,7 @@ impl Kind {
             Self::Angular => "Angular",
             Self::CreateReactApp => "Create React App",
             Self::Webpack => "webpack",
+            Self::Deno => "Deno",
             Self::NodeGeneric => "Node.js",
             Self::SpringBoot => "Spring Boot",
             Self::JavaGeneric => "Java",
@@ -81,8 +103,14 @@ impl Kind {
             Self::Flask => "Flask",
             Self::PythonGeneric => "Python",
             Self::Rails => "Rails",
+            Self::Php => "PHP",
+            Self::Go => "Go",
+            Self::Rust => "Rust",
+            Self::DotNet => ".NET",
+            Self::Nginx => "Nginx",
             Self::Postgres => "PostgreSQL",
             Self::MySql => "MySQL",
+            Self::SqlServer => "SQL Server",
             Self::Redis => "Redis",
             Self::Mongo => "MongoDB",
             Self::Docker => "Docker",
@@ -143,6 +171,16 @@ const RULES: &[Rule] = &[
         cmd: None,
     },
     Rule {
+        kind: Kind::SqlServer,
+        exe: &["sqlservr"],
+        cmd: None,
+    },
+    Rule {
+        kind: Kind::Nginx,
+        exe: &["nginx"],
+        cmd: None,
+    },
+    Rule {
         kind: Kind::Mongo,
         exe: &["mongod", "mongos"],
         cmd: None,
@@ -172,6 +210,11 @@ const RULES: &[Rule] = &[
         kind: Kind::Webpack,
         exe: NODE,
         cmd: Some(r"\bwebpack"),
+    },
+    Rule {
+        kind: Kind::Deno,
+        exe: &["deno"],
+        cmd: None,
     },
     Rule {
         kind: Kind::NodeGeneric,
@@ -235,6 +278,24 @@ const RULES: &[Rule] = &[
         kind: Kind::Rails,
         exe: &["ruby"],
         cmd: Some(r"\brails\b|\bpuma\b"),
+    },
+    // PHP, including `php artisan serve`.
+    Rule {
+        kind: Kind::Php,
+        exe: &["php", "php-cgi", "php-fpm", "php-win", "frankenphp"],
+        cmd: None,
+    },
+    // .NET run through its host: `dotnet app.dll`, `dotnet watch`, IIS Express.
+    Rule {
+        kind: Kind::DotNet,
+        exe: &["dotnet", "iisexpress"],
+        cmd: None,
+    },
+    // Go's debugger, which listens on behalf of the program.
+    Rule {
+        kind: Kind::Go,
+        exe: &["dlv"],
+        cmd: None,
     },
     // Windows itself.
     Rule {
@@ -312,6 +373,63 @@ pub fn classify(facts: &ProcessFacts<'_>) -> Kind {
     Kind::Unknown
 }
 
+/// Where each toolchain puts the programs it builds, as case-insensitive
+/// regexes over the executable's path.
+const BUILD_OUTPUTS: &[(Kind, &str)] = &[
+    // `go run` (a temporary directory or the build cache) and Delve's builds.
+    (Kind::Go, r"[\\/]go-build\d*[\\/]|[\\/]__debug_bin[^\\/]*$"),
+    // `target\debug\`, or `target\<triple>\release\` when cross-compiling.
+    (
+        Kind::Rust,
+        r"[\\/]target[\\/]([^\\/]+[\\/])?(debug|release)[\\/]",
+    ),
+    // `bin\Debug\net8.0\`, or `bin\x64\Release\net48\` with a platform.
+    (
+        Kind::DotNet,
+        r"[\\/]bin[\\/]([^\\/]+[\\/])?(debug|release)[\\/]net(coreapp)?\d[^\\/]*[\\/]",
+    ),
+];
+
+static COMPILED_OUTPUTS: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
+    BUILD_OUTPUTS
+        .iter()
+        .filter_map(|&(kind, pattern)| Some((kind, Regex::new(&format!("(?i){pattern}")).ok()?)))
+        .collect()
+});
+
+/// Classifies a program [`classify`] does not know by the build directory its
+/// executable is in.
+pub(crate) fn classify_build_output(exe: &Path) -> Kind {
+    let path = exe.to_string_lossy();
+    COMPILED_OUTPUTS
+        .iter()
+        .find(|(_, re)| re.is_match(&path))
+        .map_or(Kind::Unknown, |&(kind, _)| kind)
+}
+
+/// Classifies a program by the project it was built in, e.g. `api.exe` next to
+/// `go.mod` after `go build`. Programs that merely run in the project's
+/// directory, or that came with its npm packages, stay [`Kind::Unknown`].
+pub(crate) fn classify_in_project(exe: &Path, root: &Path) -> Kind {
+    let same =
+        |a: Component<'_>, b: Component<'_>| a.as_os_str().eq_ignore_ascii_case(b.as_os_str());
+    let mut inside = exe.components();
+    // Windows paths ignore case, which `Path::strip_prefix` does not.
+    if !root
+        .components()
+        .all(|part| inside.next().is_some_and(|c| same(c, part)))
+        || inside.any(|c| c.as_os_str().eq_ignore_ascii_case("node_modules"))
+    {
+        Kind::Unknown
+    } else if root.join("go.mod").is_file() {
+        Kind::Go
+    } else if root.join("Cargo.toml").is_file() {
+        Kind::Rust
+    } else {
+        Kind::Unknown
+    }
+}
+
 /// Lower-cased file name without a trailing `.exe`.
 fn exe_stem(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
@@ -377,6 +495,21 @@ mod tests {
             ),
             ("node.exe", r"node C:\src\api\server.js", Kind::NodeGeneric),
             ("bun.exe", "bun run index.ts", Kind::NodeGeneric),
+            ("deno.exe", "deno run --allow-net main.ts", Kind::Deno),
+            (
+                "deno.exe",
+                r"deno run -A C:\src\web\node_modules\vite\bin\vite.js",
+                Kind::Vite,
+            ),
+            ("php.exe", "php -S localhost:8000 -t public", Kind::Php),
+            ("php.exe", "php artisan serve", Kind::Php),
+            ("php-cgi.exe", "php-cgi -b 127.0.0.1:9000", Kind::Php),
+            ("dotnet.exe", r"dotnet C:\src\shop\Shop.dll", Kind::DotNet),
+            ("dotnet.exe", "dotnet watch run", Kind::DotNet),
+            ("iisexpress.exe", "iisexpress /site:Shop", Kind::DotNet),
+            ("dlv.exe", "dlv debug --headless -l :2345", Kind::Go),
+            ("nginx.exe", "nginx -c conf/nginx.conf", Kind::Nginx),
+            ("sqlservr.exe", "", Kind::SqlServer),
             (
                 "java.exe",
                 r"java -cp C:\m2\org\springframework\boot\spring-boot\3.3.0\spring-boot-3.3.0.jar com.acme.App",
@@ -436,6 +569,94 @@ mod tests {
     }
 
     #[test]
+    fn every_build_output_compiles() {
+        assert_eq!(COMPILED_OUTPUTS.len(), BUILD_OUTPUTS.len());
+    }
+
+    #[test]
+    fn compiled_programs_are_known_by_their_build_directory() {
+        let cases: &[(&str, Kind)] = &[
+            (
+                r"C:\Users\me\AppData\Local\Temp\go-build3141592\b001\exe\main.exe",
+                Kind::Go,
+            ),
+            (
+                r"C:\Users\me\AppData\Local\go-build\4f\4f9ab0-d\api.exe",
+                Kind::Go,
+            ),
+            (r"C:\src\api\__debug_bin1234.exe", Kind::Go),
+            (r"C:\src\api\target\debug\api.exe", Kind::Rust),
+            (
+                r"C:\src\api\target\x86_64-pc-windows-msvc\release\api.exe",
+                Kind::Rust,
+            ),
+            (r"C:\src\Shop\bin\Debug\net8.0\Shop.exe", Kind::DotNet),
+            (r"C:\src\Shop\bin\x64\Release\net48\Shop.exe", Kind::DotNet),
+            (
+                r"C:\src\Shop\bin\Debug\netcoreapp3.1\Shop.exe",
+                Kind::DotNet,
+            ),
+            // Not a build directory of any of them.
+            (r"C:\src\engine\bin\Debug\engine.exe", Kind::Unknown),
+            (r"C:\src\engine\bin\Debug\network\engine.exe", Kind::Unknown),
+            (r"C:\tools\target\app.exe", Kind::Unknown),
+            (r"C:\tools\go-builder\app.exe", Kind::Unknown),
+            (r"C:\Program Files\Spotify\Spotify.exe", Kind::Unknown),
+        ];
+        for (exe, expected) in cases {
+            assert_eq!(classify_build_output(Path::new(exe)), *expected, "{exe}");
+        }
+    }
+
+    #[test]
+    fn compiled_programs_are_known_by_the_project_around_them() -> std::io::Result<()> {
+        let tmp = tempfile::TempDir::new()?;
+        let root = |name: &str, manifest: &str| {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join(manifest), "")?;
+            std::io::Result::Ok(dir)
+        };
+        let go = root("go", "go.mod")?;
+        let rust = root("rust", "Cargo.toml")?;
+        let node = root("node", "package.json")?;
+
+        assert_eq!(classify_in_project(&go.join("api.exe"), &go), Kind::Go);
+        assert_eq!(
+            classify_in_project(&go.join(r"tmp\main.exe"), &go),
+            Kind::Go
+        );
+        assert_eq!(
+            classify_in_project(&rust.join(r"dist\api.exe"), &rust),
+            Kind::Rust
+        );
+        assert_eq!(
+            classify_in_project(&node.join("tool.exe"), &node),
+            Kind::Unknown
+        );
+        // Only running there, not built there.
+        assert_eq!(
+            classify_in_project(&node.join("tool.exe"), &go),
+            Kind::Unknown
+        );
+        assert_eq!(
+            classify_in_project(&go.join(r"web\node_modules\x\x.exe"), &go),
+            Kind::Unknown
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn project_membership_ignores_case() -> std::io::Result<()> {
+        let tmp = tempfile::TempDir::new()?;
+        std::fs::write(tmp.path().join("go.mod"), "module api\n")?;
+        let exe = tmp.path().join("api.exe");
+        let exe = exe.to_string_lossy().to_uppercase();
+        assert_eq!(classify_in_project(Path::new(&exe), tmp.path()), Kind::Go);
+        Ok(())
+    }
+
+    #[test]
     fn exe_name_match_is_case_insensitive() {
         assert_eq!(kind_of("NODE.EXE", "node index.js"), Kind::NodeGeneric);
     }
@@ -452,9 +673,10 @@ mod tests {
 
     #[test]
     fn every_known_kind_has_a_short_tag() {
-        for rule in RULES {
-            let tag = rule.kind.tag().unwrap_or_default();
-            assert!((2..=4).contains(&tag.len()), "{:?}", rule.kind);
+        let outputs = BUILD_OUTPUTS.iter().map(|&(kind, _)| kind);
+        for kind in RULES.iter().map(|rule| rule.kind).chain(outputs) {
+            let tag = kind.tag().unwrap_or_default();
+            assert!((2..=4).contains(&tag.len()), "{kind:?}");
         }
     }
 }

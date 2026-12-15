@@ -133,6 +133,7 @@ pub(super) fn kind_icon(kind: Kind) -> &'static str {
         Kind::Angular => icon::SHIELD_CHEVRON,
         Kind::CreateReactApp => icon::ATOM,
         Kind::Webpack => icon::CUBE,
+        Kind::Deno => icon::EGG,
         Kind::NodeGeneric => icon::HEXAGON,
         Kind::SpringBoot => icon::LEAF,
         Kind::JavaGeneric => icon::COFFEE,
@@ -141,7 +142,14 @@ pub(super) fn kind_icon(kind: Kind) -> &'static str {
         Kind::Flask => icon::FLASK,
         Kind::PythonGeneric => icon::FILE_PY,
         Kind::Rails => icon::DIAMOND,
-        Kind::Postgres | Kind::MySql | Kind::Redis | Kind::Mongo => icon::DATABASE,
+        Kind::Php => icon::BRACKETS_ANGLE,
+        Kind::Go => icon::PAW_PRINT,
+        Kind::Rust => icon::FILE_RS,
+        Kind::DotNet => icon::HASH,
+        Kind::Nginx => icon::HARD_DRIVES,
+        Kind::Postgres | Kind::MySql | Kind::SqlServer | Kind::Redis | Kind::Mongo => {
+            icon::DATABASE
+        }
         Kind::Docker => icon::SHIPPING_CONTAINER,
         Kind::Wsl => icon::LINUX_LOGO,
         Kind::System => icon::GEAR_SIX,

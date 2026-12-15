@@ -264,11 +264,14 @@ fn describe(sys: &System, pid: u32) -> StaticInfo {
         .filter(|p| !p.as_os_str().is_empty())
         .map(PathBuf::from);
     let joined = cmdline.join(" ");
-    let kind = fingerprint::classify(&ProcessFacts {
+    let mut kind = fingerprint::classify(&ProcessFacts {
         pid,
         name: &process_name,
         cmdline: &joined,
     });
+    if let (Kind::Unknown, Some(exe)) = (kind, &exe) {
+        kind = fingerprint::classify_build_output(exe);
+    }
     // Unrecognised processes in the services session (or whose session cannot even
     // be read) are OS or vendor services, not something the user started.
     let is_system = kind == Kind::System
@@ -279,6 +282,9 @@ fn describe(sys: &System, pid: u32) -> StaticInfo {
     } else {
         project::detect(cwd.as_deref(), &cmdline)
     };
+    if let (Kind::Unknown, Some(exe), Some(project)) = (kind, &exe, &project) {
+        kind = fingerprint::classify_in_project(exe, &project.root);
+    }
     StaticInfo {
         process_name,
         exe,

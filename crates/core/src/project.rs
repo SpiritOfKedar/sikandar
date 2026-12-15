@@ -23,6 +23,8 @@ pub enum Manifest {
     Gradle,
     /// `Cargo.toml`
     Cargo,
+    /// `go.mod`
+    GoMod,
     /// `pyproject.toml`
     PyProject,
     /// `manage.py`
@@ -36,6 +38,7 @@ const MANIFESTS: &[(&str, Manifest)] = &[
     ("build.gradle.kts", Manifest::Gradle),
     ("build.gradle", Manifest::Gradle),
     ("Cargo.toml", Manifest::Cargo),
+    ("go.mod", Manifest::GoMod),
     ("pyproject.toml", Manifest::PyProject),
     ("manage.py", Manifest::Django),
 ];
@@ -104,6 +107,7 @@ fn read_name(path: &Path, manifest: Manifest) -> Option<String> {
         Manifest::PackageJson => package_json_name(&text),
         Manifest::Pom => pom_artifact_id(&text),
         Manifest::Cargo => toml_name(&text, &["package"]),
+        Manifest::GoMod => go_module_name(&text),
         Manifest::PyProject => toml_name(&text, &["project", "tool.poetry"]),
         Manifest::Gradle | Manifest::Django => None,
     }?;
@@ -130,6 +134,26 @@ fn pom_artifact_id(text: &str) -> Option<String> {
     let stripped = NESTED.as_ref()?.replace_all(text, "");
     let caps = ARTIFACT.as_ref()?.captures(&stripped)?;
     Some(caps.get(1)?.as_str().to_owned())
+}
+
+/// The last element of the module path, without a `/v2`-style major version:
+/// `api` for `module github.com/acme/api/v2`.
+fn go_module_name(text: &str) -> Option<String> {
+    let path = text.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next() == Some("module")).then(|| words.next())?
+    })?;
+    let is_major_version = |s: &str| {
+        s.strip_prefix('v')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut elements = path.trim_matches(['"', '`']).rsplit('/');
+    let last = elements.next()?;
+    let name = match elements.next() {
+        Some(previous) if is_major_version(last) => previous,
+        _ => last,
+    };
+    Some(name.to_owned())
 }
 
 /// `name = "..."` inside the first of `tables` that has one.
@@ -295,6 +319,25 @@ mod tests {
         let py = find_from(&tmp.path().join("py")).ok_or_else(|| io::Error::other("none"))?;
         assert_eq!(rs.name, "my-crate");
         assert_eq!(py.name, "poetry-app");
+        Ok(())
+    }
+
+    #[test]
+    fn go_module_is_named_after_its_last_path_element() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        write(
+            tmp.path(),
+            "svc/go.mod",
+            "// The API.\nmodule github.com/acme/orders/v2 // comment\n\ngo 1.24\n",
+        )?;
+        let project = find_from(&tmp.path().join("svc")).ok_or_else(|| io::Error::other("none"))?;
+        assert_eq!(
+            (project.name.as_str(), project.manifest),
+            ("orders", Manifest::GoMod)
+        );
+        assert_eq!(go_module_name("module api"), Some("api".to_owned()));
+        assert_eq!(go_module_name("module v2"), Some("v2".to_owned()));
+        assert_eq!(go_module_name("go 1.24"), None);
         Ok(())
     }
 
